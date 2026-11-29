@@ -42,9 +42,10 @@ def test_freq_matches_leps(settings):
     mol = tilted_h3()
     result = run(settings, mol, FREQ_JOB)
     assert result.fchk is not None
-    energy, gradient, hessian = fchk_results(result.fchk, mol, hessian=True)
+    energy, gradient, hessian = fchk_results(result.fchk, mol, derivatives="hessian")
     leps = LEPSEngine()
     assert energy == pytest.approx(leps.energy(mol), abs=1e-8)
+    assert gradient is not None
     np.testing.assert_allclose(gradient, leps.gradient(mol), atol=1e-8)
     assert hessian is not None
     np.testing.assert_allclose(hessian, leps.hessian(mol), atol=1e-8)

@@ -89,11 +89,11 @@ class CountingLEPS(Engine):
     def level(self):
         return self.inner.level
 
-    def compute(self, mol, *, hessian):
+    def compute(self, mol, *, derivatives):
         if self.error is not None:
             raise self.error
         self.calls += 1
-        return self.inner.compute(mol, hessian=hessian)
+        return self.inner.compute(mol, derivatives=derivatives)
 
 
 class ExactOptimizer:

@@ -1,7 +1,13 @@
 """Ports: the protocols and value types that adapters implement."""
 
 from pyvtst.core.level import LevelOfTheory
-from pyvtst.ports.engine import Engine, EngineResult
+from pyvtst.ports.engine import (
+    DERIVATIVES,
+    Derivatives,
+    Engine,
+    EngineResult,
+    check_derivatives,
+)
 from pyvtst.ports.errors import ConvergenceError, EngineError
 from pyvtst.ports.optimizer import OptimizationResult, Optimizer
 from pyvtst.ports.store import (
@@ -12,7 +18,9 @@ from pyvtst.ports.store import (
 )
 
 __all__ = [
+    "DERIVATIVES",
     "ConvergenceError",
+    "Derivatives",
     "Engine",
     "EngineError",
     "EngineResult",
@@ -23,4 +31,5 @@ __all__ = [
     "StoreError",
     "StoreFormatError",
     "StoreLockedError",
+    "check_derivatives",
 ]

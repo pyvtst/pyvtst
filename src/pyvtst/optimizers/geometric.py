@@ -181,8 +181,9 @@ def _bridge(geometric: Any, mol: Molecule, engine: Engine) -> Any:
         def calc_new(self, coords: FloatArray, dirname: str) -> dict[str, Any]:
             m = mol.replace(coords=np.reshape(coords, (-1, 3)))
             self.last_molecule = m
-            result = engine.compute(m, hessian=False)
-            return {"energy": result.energy, "gradient": np.ravel(result.gradient)}
+            result = engine.compute(m, derivatives="gradient")
+            gradient = result.require("gradient")
+            return {"energy": result.energy, "gradient": np.ravel(gradient)}
 
     return Bridge()
 

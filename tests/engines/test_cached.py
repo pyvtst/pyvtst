@@ -13,16 +13,19 @@ from pyvtst.core.keys import KEY_COORD_RESOLUTION
 from pyvtst.engines import CachedEngine
 from pyvtst.ports import Engine, EngineResult, LevelOfTheory
 from pyvtst.stores import MemoryStore
+from tests.fakes.counting import CallCounter
 
 ROOT = Path(__file__).resolve().parents[2]
 K = 0.5  # hartree/bohr²
+RUN_NAMES = {"energy": "sp", "gradient": "force", "hessian": "freq"}
 
 
 class CountingEngine(Engine):
     """Harmonic surface E = K/2 |x|² + charge/10 that counts its runs.
 
-    Runs without a Hessian count as ``"force"``, runs with one as ``"freq"``.
-    With ``always_hessian``, every run returns a Hessian.
+    Runs count by their ``derivatives``: ``"sp"`` (energy), ``"force"``
+    (gradient) and ``"freq"`` (Hessian). With ``always_hessian``, every run
+    returns the gradient and the Hessian.
     """
 
     def __init__(self, basis="def2-svp", *, always_hessian=False):
@@ -34,12 +37,16 @@ class CountingEngine(Engine):
     def level(self):
         return self._level
 
-    def compute(self, mol, *, hessian):
-        self.calls["freq" if hessian else "force"] += 1
+    def compute(self, mol, *, derivatives):
+        self.calls[RUN_NAMES[derivatives]] += 1
         energy = float(0.5 * K * np.sum(mol.coords**2) + 0.1 * mol.charge)
+        gradient = K * mol.coords.copy()
         full = K * np.eye(3 * mol.n_atoms)
-        give = hessian or self.always_hessian
-        return EngineResult(energy, K * mol.coords.copy(), full if give else None)
+        if self.always_hessian or derivatives == "hessian":
+            return EngineResult(energy, gradient, full)
+        if derivatives == "gradient":
+            return EngineResult(energy, gradient)
+        return EngineResult(energy)
 
 
 class OtherEngine(CountingEngine):
@@ -58,8 +65,8 @@ class BrokenEngine(CountingEngine):
         self.bad = bad or {}
         self.result = result
 
-    def compute(self, mol, *, hessian):
-        good = super().compute(mol, hessian=hessian)
+    def compute(self, mol, *, derivatives):
+        good = super().compute(mol, derivatives=derivatives)
         if isinstance(self.result, Exception):
             raise self.result
         if self.result is not None:
@@ -138,13 +145,47 @@ def test_second_call_is_a_hit(cached, engine):
 def test_each_kind_is_cached_once(cached, engine):
     for _ in range(3):
         call_all(cached, water())
-    assert engine.calls == {"force": 1, "freq": 1}
+    assert engine.calls == {"sp": 1, "force": 1, "freq": 1}
 
 
-def test_one_run_serves_energy_and_gradient(cached, engine):
+def test_one_run_serves_gradient_and_energy(cached, engine):
+    cached.gradient(water())
+    cached.energy(water())
+    assert engine.calls == {"force": 1}
+
+
+def test_energy_miss_asks_for_the_energy_only(cached, engine, store):
+    mol = water()
+    assert cached.energy(mol) == CountingEngine().energy(mol)
+    assert engine.calls == {"sp": 1}
+    assert not has_kind(store, "gradient")
+
+
+def test_energy_is_a_hit_after_a_gradient_run(cached, engine):
+    cached.gradient(water())
+    cached.energy(water())
+    assert engine.calls == {"force": 1}
+
+
+def test_gradient_after_an_energy_only_run(store):
+    engine = CallCounter(CountingEngine())
+    cached = CachedEngine(engine, store)
     cached.energy(water())
     cached.gradient(water())
-    assert engine.calls == {"force": 1}
+    assert engine.calls == {"energy": 1, "gradient": 1}
+
+
+def test_missing_part_is_not_stored(store):
+    engine = BrokenEngine(bad={"gradient": None})
+    with pytest.raises(ValueError, match="gradient"):
+        CachedEngine(engine, store).gradient(water())
+    assert list(store.keys()) == []
+
+
+def test_unknown_derivatives(cached, engine):
+    with pytest.raises(ValueError, match="'energy', 'gradient' or 'hessian'"):
+        cached.compute(water(), derivatives="third")
+    assert engine.calls == {}
 
 
 def test_hessian_run_serves_energy_and_gradient(cached, engine):
@@ -152,7 +193,7 @@ def test_hessian_run_serves_energy_and_gradient(cached, engine):
     cached.hessian(mol)
     energy, gradient = cached.energy(mol), cached.gradient(mol)
     assert engine.calls == {"freq": 1}
-    reference = CountingEngine().compute(mol, hessian=False)
+    reference = CountingEngine().compute(mol, derivatives="gradient")
     assert energy == reference.energy
     np.testing.assert_array_equal(gradient, reference.gradient)
 
@@ -160,16 +201,16 @@ def test_hessian_run_serves_energy_and_gradient(cached, engine):
 def test_unrequested_hessian_is_stored(store):
     engine = CountingEngine(always_hessian=True)
     cached = CachedEngine(engine, store)
-    cached.energy(water())
+    cached.compute(water(), derivatives="gradient")
     cached.hessian(water())
     assert engine.calls == {"force": 1}
 
 
 def test_compute_is_served_from_the_store(cached, engine):
     mol = water()
-    first = cached.compute(mol, hessian=True)
-    second = cached.compute(mol, hessian=True)
-    without = cached.compute(mol, hessian=False)
+    first = cached.compute(mol, derivatives="hessian")
+    second = cached.compute(mol, derivatives="hessian")
+    without = cached.compute(mol, derivatives="gradient")
     assert engine.calls == {"freq": 1}
     assert second.energy == first.energy == without.energy
     np.testing.assert_array_equal(second.gradient, first.gradient)
@@ -179,13 +220,13 @@ def test_compute_is_served_from_the_store(cached, engine):
 
 def test_compute_needs_every_record(cached, engine):
     mol = water()
-    cached.compute(mol, hessian=False)
-    result = cached.compute(mol, hessian=True)
+    cached.compute(mol, derivatives="gradient")
+    result = cached.compute(mol, derivatives="hessian")
     assert engine.calls == {"force": 1, "freq": 1}
     assert result.hessian.shape == (9, 9)
     store = cached._store
     store.put(key_of(store, "gradient"), {})
-    cached.compute(mol, hessian=False)
+    cached.compute(mol, derivatives="gradient")
     assert engine.calls == {"force": 2, "freq": 1}
 
 
@@ -201,7 +242,7 @@ def test_wraps_another_cached_engine(engine, store):
 def test_returned_arrays_can_be_modified(cached):
     gradient = cached.gradient(water())
     gradient[:] = 99.0
-    result = cached.compute(water(), hessian=True)
+    result = cached.compute(water(), derivatives="hessian")
     result.gradient[:] = 99.0
     result.hessian[:] = 99.0
     reference = CountingEngine()
@@ -224,7 +265,7 @@ def test_different_basis_is_a_miss(store):
 def test_charge_and_mult_cause_a_miss(cached, engine, changes):
     cached.energy(water())
     cached.energy(water(**changes))
-    assert engine.calls["force"] == 2
+    assert engine.calls["sp"] == 2
 
 
 def test_coordinate_change_beyond_resolution_is_a_miss(cached, engine):
@@ -251,9 +292,9 @@ def test_different_engine_is_a_miss(store):
     assert a.level == b.level
     CachedEngine(a, store).energy(water())
     CachedEngine(b, store).energy(water())
-    assert b.calls["force"] == 1
+    assert b.calls["sp"] == 1
     CachedEngine(OtherEngine(), store).energy(water())
-    assert len(list(store.keys())) == 4  # energy and gradient per engine
+    assert len(list(store.keys())) == 2  # one energy per engine
 
 
 def test_engine_id_defaults_to_class_name(cached):
@@ -264,7 +305,7 @@ def test_engine_id_can_be_pinned(store):
     a, b = CountingEngine(), OtherEngine()
     CachedEngine(a, store, engine_id="mine").energy(water())
     CachedEngine(b, store, engine_id="mine").energy(water())
-    assert b.calls["force"] == 0
+    assert b.calls["sp"] == 0
 
 
 @pytest.mark.parametrize(
@@ -276,7 +317,7 @@ def test_engine_id_can_be_pinned(store):
         ("gradient", np.zeros((3, 3), dtype=complex), "real"),
         ("hessian", np.zeros((3, 3)), "shape"),
         ("hessian", np.full((9, 9), np.inf), "non-finite"),
-        ("hessian", None, "no Hessian"),
+        ("hessian", None, "no hessian"),
         ("energy", float("nan"), "finite"),
         ("energy", np.zeros(1), "float"),
         ("energy", True, "float"),
@@ -287,6 +328,8 @@ def test_engine_id_can_be_pinned(store):
 def test_invalid_results_are_not_cached(store, method, field, value, match):
     if field == "hessian" and method != "hessian":
         pytest.skip("only a Hessian request checks the Hessian")
+    if method == "energy" and field != "energy":
+        pytest.skip("an energy request stores and checks only the energy")
     engine = BrokenEngine(bad={field: value})
     cached = CachedEngine(engine, store)
     for _ in range(2):
@@ -299,7 +342,7 @@ def test_invalid_results_are_not_cached(store, method, field, value, match):
 def test_result_must_be_an_engine_result(store):
     engine = BrokenEngine(result=(0.0, np.zeros((3, 3))))
     with pytest.raises(ValueError, match="EngineResult"):
-        CachedEngine(engine, store).energy(water())
+        CachedEngine(engine, store).gradient(water())
     assert list(store.keys()) == []
 
 
@@ -333,6 +376,11 @@ def test_records_are_self_describing(cached, engine, store, kind):
     assert record["engine"] == cached.engine_id
     assert record["symbols"] == "O H H"
     np.testing.assert_array_equal(record["coords"], mol.coords)
+
+
+def has_kind(store, kind):
+    """Whether any record holds a result of this kind."""
+    return any(kind in store.get(k) for k in store.keys(prefix=""))
 
 
 def key_of(store, kind):
@@ -382,7 +430,7 @@ def test_record_missing_fields_is_recomputed(cached, engine, store):
     cached.energy(water())
     store.put(key_of(store, "energy"), {})
     cached.energy(water())
-    assert engine.calls["force"] == 2
+    assert engine.calls["sp"] == 2
 
 
 RUN_SCRIPT = """
@@ -419,6 +467,6 @@ def test_zero_engine_calls_in_a_new_process(tmp_path):
         return json.loads(out.stdout)
 
     first, second = run(), run()
-    assert first["calls"] == {"force": 3, "freq": 3}
+    assert first["calls"] == {"sp": 3, "force": 3, "freq": 3}
     assert second["calls"] == {}
     assert second["results"] == first["results"]

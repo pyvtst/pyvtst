@@ -1,5 +1,6 @@
 """OrcaEngine against a fake orca program on the LEPS surface."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -45,8 +46,12 @@ def test_level_reflects_result_affecting_settings(fake_orca):
 def test_composite_method_without_a_basis(fake_orca):
     engine = OrcaEngine("r2SCAN-3c")
     assert (engine.level.method, engine.level.basis) == ("r2scan-3c", "-")
+    engine.gradient(tilted_h3())
     engine.energy(tilted_h3())
-    assert fake_orca.keyword_lines() == ["! r2scan-3c EnGrad Bohrs"]
+    assert fake_orca.keyword_lines() == [
+        "! r2scan-3c EnGrad Bohrs",
+        "! r2scan-3c SP TightSCF Bohrs",
+    ]
 
 
 def test_keyword_spelling_does_not_change_the_level(fake_orca):
@@ -171,14 +176,14 @@ def test_results_match_the_reference_surface(engine):
 
 
 def test_gradient_job_gives_energy_and_gradient(engine, fake_orca):
-    result = engine.compute(tilted_h3(), hessian=False)
+    result = engine.compute(tilted_h3(), derivatives="gradient")
     assert fake_orca.keyword_lines() == ["! hf 3-21g EnGrad Bohrs"]
     assert result.hessian is None
 
 
 def test_hessian_job_gives_all_three(engine, fake_orca):
     mol = tilted_h3()
-    result = engine.compute(mol, hessian=True)
+    result = engine.compute(mol, derivatives="hessian")
     assert fake_orca.keyword_lines() == ["! hf 3-21g EnGrad Freq Bohrs"]
     leps = LEPSEngine()
     assert result.energy == pytest.approx(leps.energy(mol), abs=1e-8)
@@ -189,18 +194,20 @@ def test_hessian_job_gives_all_three(engine, fake_orca):
 def test_numerical_hessian(fake_orca):
     engine = OrcaEngine("MP2", "3-21G", hessian="numerical")
     mol = tilted_h3()
-    result = engine.compute(mol, hessian=True)
+    result = engine.compute(mol, derivatives="hessian")
     assert fake_orca.keyword_lines() == ["! mp2 3-21g EnGrad NumFreq Bohrs"]
-    np.testing.assert_allclose(result.gradient, LEPSEngine().gradient(mol), atol=1e-8)
+    np.testing.assert_allclose(
+        result.require("gradient"), LEPSEngine().gradient(mol), atol=1e-8
+    )
 
 
 def test_returned_arrays_are_new(engine):
     mol = tilted_h3()
-    first = engine.compute(mol, hessian=True)
+    first = engine.compute(mol, derivatives="hessian")
     first.gradient[:] = 0.0
     assert first.hessian is not None
     first.hessian[:] = 0.0
-    second = engine.compute(mol, hessian=True)
+    second = engine.compute(mol, derivatives="hessian")
     assert np.any(second.gradient != 0.0)
     assert second.hessian is not None
     assert np.any(second.hessian != 0.0)
@@ -211,11 +218,76 @@ def test_each_call_runs_one_job(engine, fake_orca):
     engine.energy(mol)
     engine.gradient(mol)
     engine.hessian(mol)
-    assert ["Freq" in line for line in fake_orca.keyword_lines()] == [
-        False,
-        False,
-        True,
+    assert fake_orca.keyword_lines() == [
+        "! hf 3-21g SP TightSCF Bohrs",
+        "! hf 3-21g EnGrad Bohrs",
+        "! hf 3-21g EnGrad Freq Bohrs",
     ]
+
+
+def test_energy_runs_a_single_point(engine, fake_orca):
+    mol = tilted_h3()
+    energy = engine.energy(mol)
+    assert fake_orca.count == 1
+    (line,) = fake_orca.keyword_lines()
+    assert " SP " in line
+    for word in ("EnGrad", "Freq", "NumFreq"):
+        assert word not in line.split()
+    assert energy == pytest.approx(LEPSEngine().energy(mol), abs=1e-8)
+
+
+def test_single_point_keeps_the_users_scf_convergence(fake_orca):
+    engine = OrcaEngine("HF", "3-21G", keywords="VeryTightSCF")
+    engine.energy(tilted_h3())
+    assert fake_orca.keyword_lines() == ["! hf 3-21g verytightscf SP Bohrs"]
+
+
+def test_single_point_without_a_final_energy(engine, monkeypatch):
+    monkeypatch.setenv("FAKE_ORCA_MODE", "no_energy")
+    with pytest.raises(EngineError) as info:
+        engine.energy(tilted_h3())
+    message = str(info.value)
+    assert "SP for H3: the log has no FINAL SINGLE POINT ENERGY line" in message
+    assert "ORCA TERMINATED NORMALLY" in message
+
+
+def test_single_point_scf_failure(engine, monkeypatch):
+    monkeypatch.setenv("FAKE_ORCA_MODE", "scf_error")
+    with pytest.raises(EngineError, match="SP for H3: ORCA reported an error"):
+        engine.energy(tilted_h3())
+
+
+def test_energy_then_gradient_through_a_cached_engine(engine, fake_orca):
+    cached = CachedEngine(engine, MemoryStore())
+    mol = tilted_h3()
+    cached.energy(mol)
+    cached.gradient(mol)
+    cached.energy(mol)
+    assert [line.split()[3] for line in fake_orca.keyword_lines()] == [
+        "SP",
+        "EnGrad",
+    ]
+
+
+@pytest.mark.skipif(
+    not os.environ.get("PYVTST_REAL_ORCA"),
+    reason="set PYVTST_REAL_ORCA to a real ORCA 6 executable to run",
+)
+@pytest.mark.parametrize("keywords", ["", "VeryTightSCF"])
+def test_real_single_point_matches_the_gradient_energy(keywords):
+    engine = OrcaEngine(
+        "B3LYP",
+        "def2-SVP",
+        keywords=keywords,
+        executable=os.environ["PYVTST_REAL_ORCA"],
+    )
+    water = Molecule(
+        ["O", "H", "H"],
+        [[0.0, 0.0, 0.2214], [0.0, 1.4304, -0.8857], [0.0, -1.4304, -0.8857]],
+    )
+    assert engine.energy(water) == pytest.approx(
+        engine.compute(water, derivatives="gradient").energy, abs=1e-9
+    )
 
 
 def test_one_run_per_geometry_through_a_cached_engine(engine, fake_orca):
@@ -242,8 +314,13 @@ def test_one_run_per_geometry_through_a_cached_engine(engine, fake_orca):
 def test_reference_keyword(fake_orca, reference, mult, line):
     engine = OrcaEngine("HF", "3-21G", reference=reference)
     h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]])
-    engine.energy(h2 if mult == 1 else tilted_h3())
-    assert fake_orca.keyword_lines() == [line]
+    mol = h2 if mult == 1 else tilted_h3()
+    engine.gradient(mol)
+    engine.energy(mol)
+    assert fake_orca.keyword_lines() == [
+        line,
+        line.replace("EnGrad", "SP TightSCF"),
+    ]
 
 
 def test_restricted_open_shell_rejected_before_running(fake_orca):
@@ -259,7 +336,7 @@ def test_restricted_open_shell_rejected_before_running(fake_orca):
 def test_scf_failure_with_exit_status_zero(engine, monkeypatch):
     monkeypatch.setenv("FAKE_ORCA_MODE", "scf_error")
     with pytest.raises(EngineError) as info:
-        engine.energy(tilted_h3())
+        engine.gradient(tilted_h3())
     message = str(info.value)
     assert message.startswith("hf/3-21g?")
     assert "EnGrad for H3: ORCA reported an error termination" in message
@@ -322,7 +399,7 @@ def test_unreadable_result_file(fake_orca, tmp_path):
     broken.chmod(0o755)
     engine = OrcaEngine("HF", "3-21G", executable=broken)
     with pytest.raises(EngineError, match=r"job\.engrad: too short"):
-        engine.energy(tilted_h3())
+        engine.gradient(tilted_h3())
 
 
 # --- working files -----------------------------------------------------------
@@ -357,7 +434,7 @@ def test_kept_files(fake_orca, tmp_path):
     workdir = tmp_path / "runs"
     engine = OrcaEngine("HF", "3-21G", workdir=workdir)
     mol = tilted_h3()
-    engine.energy(mol)
+    engine.gradient(mol)
     engine.hessian(mol.replace(coords=mol.coords * 1.01))
     jobs = sorted(workdir.iterdir())
     assert [job.name for job in jobs] == ["0001-engrad-H3", "0002-freq-H3"]
@@ -380,7 +457,7 @@ def test_quiet_by_default(engine, capfd):
 def test_verbose_says_where_the_log_is(fake_orca, capfd):
     OrcaEngine("HF", "3-21G", verbose=True).energy(tilted_h3())
     _, err = capfd.readouterr()
-    assert "running ORCA (engrad-H3)" in err
+    assert "running ORCA (sp-H3)" in err
     assert "job.out" in err
 
 

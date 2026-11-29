@@ -27,6 +27,7 @@ without a shell.
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import re
 import subprocess  # nosec B404
@@ -358,6 +359,53 @@ def engine_deck(
     )
 
 
+# A single point gets ORCA's normal SCF convergence (TolE 1e-6), and an
+# EnGrad job TightSCF (TolE 1e-8). A single-point deck sets TightSCF itself,
+# unless the user's keywords already choose an SCF convergence.
+SINGLE_POINT_SCF = "TightSCF"
+_SCF_CONVERGENCE = re.compile(
+    r"(sloppy|loose|normal|strong|tight|verytight|extreme)scf|scfconv\d+",
+    re.IGNORECASE,
+)
+
+
+def single_point_deck(
+    mol: Molecule,
+    *,
+    method: str,
+    basis: str,
+    reference: str,
+    keywords: str,
+    blocks: str,
+    nprocs: int,
+    maxcore: int,
+) -> str:
+    """The ORCA input for an energy only (``SP``) on ``mol``.
+
+    It has no ``EnGrad``, so methods without analytic gradients work. It adds
+    :data:`SINGLE_POINT_SCF` when ``keywords`` choose no SCF convergence, so
+    its SCF converges as tightly as the gradient decks of
+    :func:`engine_deck` and the energies agree.
+
+    Raises:
+        ValueError: see :func:`reference_keyword`.
+    """
+    own_scf = not any(_SCF_CONVERGENCE.fullmatch(k) for k in keywords.split())
+    return _deck(
+        mol,
+        method=method,
+        basis=basis,
+        reference=reference,
+        keywords=keywords,
+        blocks=blocks,
+        job="SP" + (f" {SINGLE_POINT_SCF}" if own_scf else ""),
+        own_blocks="",
+        title="sp",
+        nprocs=nprocs,
+        maxcore=maxcore,
+    )
+
+
 def opt_deck(
     mol: Molecule,
     *,
@@ -428,6 +476,33 @@ class Engrad:
     gradient: FloatArray
     numbers: tuple[int, ...]
     coords: FloatArray
+
+
+_FINAL_ENERGY = re.compile(r"^\s*FINAL SINGLE POINT ENERGY\s+(\S+)\s*$", re.MULTILINE)
+
+
+def final_energy(log: str) -> float:
+    """The last ``FINAL SINGLE POINT ENERGY`` of an ORCA log, in hartree.
+
+    It is the energy of the highest method of the job, so for ``CCSD(T)`` it
+    includes the triples correction.
+
+    Raises:
+        ValueError: The log has no such line, or its value is not a finite
+            number.
+    """
+    found = _FINAL_ENERGY.findall(log)
+    if not found:
+        raise ValueError("the log has no FINAL SINGLE POINT ENERGY line")
+    try:
+        energy = float(found[-1])
+    except ValueError:
+        raise ValueError(
+            f"FINAL SINGLE POINT ENERGY: not a number: {found[-1]!r}"
+        ) from None
+    if not math.isfinite(energy):
+        raise ValueError(f"FINAL SINGLE POINT ENERGY: not finite ({energy})")
+    return energy
 
 
 def parse_engrad(text: str) -> Engrad:

@@ -3,7 +3,7 @@ import pytest
 from scipy.optimize import minimize_scalar
 
 from pyvtst import Molecule
-from tests.fakes.leps import BETA, R0, D
+from tests.fakes.leps import BETA, R0, D, LEPSEngine
 
 
 def linear_h3(r1, r2):
@@ -85,3 +85,24 @@ def test_barrier_maximum_at_equal_distances(leps_engine):
 
 def test_level(leps_engine):
     assert leps_engine.level.key() == "leps/none?k=f:0.18"
+
+
+def test_default_level_is_unchanged():
+    assert LEPSEngine().level.key() == "leps/none?k=f:0.18"
+
+
+def test_sato_parameter_changes_the_surface():
+    mol = linear_h3(1.7, 1.7)
+    other = LEPSEngine(k=0.2)
+    assert other.energy(mol) != pytest.approx(LEPSEngine().energy(mol), abs=1e-6)
+    assert other.level != LEPSEngine().level
+    assert dict(other.level.options)["k"] == 0.2
+
+
+def test_offset_moves_the_energy_per_atom():
+    mol = linear_h3(1.6, 1.9)
+    base = LEPSEngine()
+    shifted = LEPSEngine(offset=0.01)
+    assert shifted.energy(mol) == pytest.approx(base.energy(mol) + 0.03, abs=1e-14)
+    np.testing.assert_array_equal(shifted.gradient(mol), base.gradient(mol))
+    assert dict(shifted.level.options)["offset"] == 0.01

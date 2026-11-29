@@ -15,6 +15,19 @@ import numpy as np
 import numpy.typing as npt
 
 from pyvtst.core.arrhenius import ArrheniusFit, _fit
+from pyvtst.core.dual_level import (
+    DEFAULT_POINTS,
+    DualLevelResult,
+    ISPECorrection,
+    check_points,
+    check_range,
+    dual_level_path,
+    dual_level_point,
+    ispe_correction,
+    select_points,
+    unscaled_imaginary_frequency,
+)
+from pyvtst.core.dual_level import ispe_range as mapped_range
 from pyvtst.core.elements import formula
 from pyvtst.core.internals import (
     Internal,
@@ -128,6 +141,10 @@ class RateResult:
         path_tunneling: For ``"zct"`` and ``"sct"``, the tunneling details:
             E₀, V^AG and its s, the CAG factor, V_a^G and μ_eff/μ along the
             path, and P(E). ``None`` for the other tunneling corrections.
+        dual_level: With a high-level engine, the LL and HL levels, the LL
+            and HL energies of every species, both barriers and, for a
+            calculation that uses a path, the ISPE nodes, s0 and L. ``None``
+            without a high level. ``barrier_kcal`` is then the HL barrier.
 
     All arrays have one value per temperature and are read-only.
     """
@@ -144,6 +161,7 @@ class RateResult:
     path_tunneling: PathTunnelingResult | None = None
     icvt: ICVTResult | None = None
     muvt: MuVTResult | None = None
+    dual_level: DualLevelResult | None = None
 
     def table(self) -> str:
         """Return a plain-text table, one row per T.
@@ -216,6 +234,12 @@ class Reaction:
             is used as given. The engine is wrapped in
             :class:`~pyvtst.engines.CachedEngine` over this store, unless it
             already is a ``CachedEngine``, which then keeps its own store.
+        high_level: A high-level engine for dual-level calculations, or
+            ``None``. It is asked only for energies, at the optimized
+            stationary points and at a few path points, and the low-level
+            energies are corrected by interpolated single-point energies
+            (ISPE); see :meth:`rates`. It is wrapped in a ``CachedEngine``
+            over ``store`` like ``engine``.
         freq_scale: Frequency scale factor, finite and > 0. Every harmonic
             frequency of every species and every generalized frequency along
             the path, imaginary ones included, is multiplied by it, so ZPEs,
@@ -248,8 +272,14 @@ class Reaction:
         optimizer: Optimizer | None = None,
         store: Store | str | os.PathLike[str] | None = None,
         freq_scale: float = 1.0,
+        high_level: Engine | None = None,
     ) -> None:
         scale = check_freq_scale(freq_scale)
+        if high_level is not None and not isinstance(high_level, Engine):
+            raise TypeError(
+                "high_level: expected an Engine or None, got "
+                f"{type(high_level).__name__}"
+            )
         reacts = (reactants,) if isinstance(reactants, Molecule) else tuple(reactants)
         if not 1 <= len(reacts) <= 2:
             raise ValueError(
@@ -279,6 +309,14 @@ class Reaction:
         self._optimizer = optimizer
         self._freq_scale = scale
         self._points: StationaryPoints | None = None
+        self.high_level: Engine | None = None
+        if high_level is not None:
+            self.high_level = (
+                high_level
+                if isinstance(high_level, CachedEngine)
+                else CachedEngine(high_level, self.store)
+            )
+        self._hl_points: StationaryPoints | None = None
 
     @property
     def freq_scale(self) -> float:
@@ -329,6 +367,8 @@ class Reaction:
         theory: Literal["tst", "cvt", "icvt", "muvt"] | str = "tst",
         tunneling: Literal["wigner", "eckart", "zct", "sct"] | str | None = None,
         path: ReactionPath | None = None,
+        high_level_points: int | Sequence[float] | None = None,
+        ispe_range: float | None = None,
     ) -> RateResult:
         """Return rate constants at temperatures ``T`` (K), optimizing first.
 
@@ -355,6 +395,25 @@ class Reaction:
                 with its defaults (s from -0.5 to 0.5 bohr), which is free once
                 stored. Pass a path to use a wider s range, another step size
                 or other coordinates.
+            high_level_points: With a high-level engine and a calculation
+                that needs a path, where the path gets HL single points: an
+                int n (n points on each side of the transition state, evenly
+                spaced in s up to the end of that side) or a sequence of s
+                values in bohr, each snapped to the nearest path point.
+                ``None`` means 3.
+            ispe_range: With a high-level engine and a calculation that needs
+                a path, the range L (bohr) of the ISPE coordinate
+                z = (2/π) arctan((s - s0)/L). ``None`` takes L from the
+                low-level barrier and imaginary frequency.
+
+        With a high-level engine, the stationary points carry HL electronic
+        energies (at the LL geometries, with LL frequencies), so the TST rate,
+        the barrier and the Eckart barriers are HL. A calculation that needs
+        a path uses the LL path with its energies corrected by interpolated
+        single-point energies (ISPE): ΔV = E_HL - E_LL at the reactants,
+        the products, the transition state and the ``high_level_points`` is
+        interpolated in z. Such a calculation needs products. Wigner uses the
+        LL imaginary frequency.
 
         For the variational theories, a variational transition state at either
         end of the path gives a warning that the path's s range should be
@@ -365,6 +424,9 @@ class Reaction:
 
         Raises:
             ValueError: Unknown ``theory`` or ``tunneling``, invalid ``T``,
+                ``high_level_points`` or ``ispe_range`` invalid, given without a
+                high-level engine or for a calculation without a path, a
+                dual-level path calculation without products,
                 ``path`` given without a variational theory or ``"zct"`` or
                 ``"sct"`` tunneling,
                 or from another reaction or scale factor, an Eckart barrier
@@ -391,28 +453,22 @@ class Reaction:
                 raise TypeError(
                     f"path: expected a ReactionPath, got {type(path).__name__}"
                 )
+        self._check_high_level(needs_path, high_level_points, ispe_range)
         t = temperatures(T)
 
-        points = self.optimize()
+        ll_points = self.optimize()
+        points = ll_points if self.high_level is None else self._dual_level_points()
         tst = tst_rate(points.reactants, points.ts, t)
         cvt = None
         icvt = None
         muvt = None
         pt = None
+        correction: ISPECorrection | None = None
         if needs_path:
-            if path is None:
-                path = self.compute_mep()
-            elif path.molecules[path.ts_index] != points.ts.molecule:
-                raise ValueError(
-                    "path: its transition state is not this reaction's optimized "
-                    "transition state; the path does not belong to this reaction"
-                )
-            elif path.freq_scale != self._freq_scale:
-                raise ValueError(
-                    f"path: its frequencies are scaled by {path.freq_scale}, "
-                    f"this reaction's by {self._freq_scale}; recompute the path "
-                    "for this reaction"
-                )
+            path = self._checked_path(path)
+            if self.high_level is not None:
+                correction = self._correction(path, high_level_points, ispe_range)
+                path = self._corrected_path(path, correction)
         if theory in VARIATIONAL:
             path = cast(ReactionPath, path)
             threshold = points.ts.imag_threshold
@@ -465,6 +521,9 @@ class Reaction:
         k = k_theory * kappa
         for a in (t, k, k_tst, kappa):
             a.flags.writeable = False
+        dual = None
+        if self.high_level is not None:
+            dual = self._dual_level_result(ll_points, points, correction)
         return RateResult(
             T=t,
             k=k,
@@ -478,6 +537,172 @@ class Reaction:
             path_tunneling=pt,
             icvt=icvt,
             muvt=muvt,
+            dual_level=dual,
+        )
+
+    def dual_level_path(
+        self,
+        path: ReactionPath | None = None,
+        high_level_points: int | Sequence[float] | None = None,
+        ispe_range: float | None = None,
+    ) -> ReactionPath:
+        """Return the path with its energies corrected by ISPE.
+
+        This is the path that :meth:`rates` uses for a dual-level calculation
+        with the same arguments; plot it or look at its ``table()``.
+
+        Args:
+            path: The low-level path, from :meth:`compute_mep`, checked as in
+                :meth:`rates`. ``None`` runs :meth:`compute_mep` with its
+                defaults.
+            high_level_points: As in :meth:`rates`; ``None`` means 3.
+            ispe_range: As in :meth:`rates`.
+
+        Raises:
+            ValueError: No high-level engine, no products, invalid
+                ``high_level_points`` or ``ispe_range``, or a ``path`` that
+                does not belong to this reaction.
+        """
+        if self.high_level is None:
+            raise ValueError(
+                "dual_level_path: needs a high-level engine (Reaction(high_level=...))"
+            )
+        if path is not None and not isinstance(path, ReactionPath):
+            raise TypeError(f"path: expected a ReactionPath, got {type(path).__name__}")
+        self._check_high_level(True, high_level_points, ispe_range)
+        checked = self._checked_path(path)
+        return self._corrected_path(
+            checked, self._correction(checked, high_level_points, ispe_range)
+        )
+
+    def _check_high_level(
+        self, needs_path: bool, points: object, length: object
+    ) -> None:
+        """Check the dual-level arguments before any optimizer or engine call."""
+        given = points is not None or length is not None
+        if given and self.high_level is None:
+            raise ValueError(
+                "high_level_points and ispe_range: are used only with a "
+                "high-level engine (Reaction(high_level=...))"
+            )
+        if given and not needs_path:
+            raise ValueError(
+                "high_level_points and ispe_range: are used only with a "
+                'calculation that needs a path: theory "cvt", "icvt" or "muvt" '
+                'or tunneling "zct" or "sct"'
+            )
+        if points is not None:
+            check_points(points)
+        if length is not None:
+            check_range(length)
+        if self.high_level is not None and needs_path and self.products is None:
+            raise ValueError(
+                "dual-level path calculations need products: the ISPE correction "
+                "needs high-level energies at both ends of the path; pass "
+                "products to Reaction"
+            )
+
+    def _checked_path(self, path: ReactionPath | None) -> ReactionPath:
+        """The default path, or ``path`` after checking it belongs here."""
+        if path is None:
+            return self.compute_mep()
+        points = self.optimize()
+        if path.molecules[path.ts_index] != points.ts.molecule:
+            raise ValueError(
+                "path: its transition state is not this reaction's optimized "
+                "transition state; the path does not belong to this reaction"
+            )
+        if path.freq_scale != self._freq_scale:
+            raise ValueError(
+                f"path: its frequencies are scaled by {path.freq_scale}, "
+                f"this reaction's by {self._freq_scale}; recompute the path "
+                "for this reaction"
+            )
+        return path
+
+    def _hl_energy(self, mol: Molecule) -> float:
+        return cast(Engine, self.high_level).energy(mol)
+
+    def _dual_level_points(self) -> StationaryPoints:
+        """The optimized stationary points with HL electronic energies."""
+        if self._hl_points is None:
+            ll = self.optimize()
+
+            def hl(sp: StationaryPoint) -> StationaryPoint:
+                return dual_level_point(sp, self._hl_energy(sp.molecule))
+
+            products = None if ll.products is None else tuple(map(hl, ll.products))
+            self._hl_points = StationaryPoints(
+                tuple(map(hl, ll.reactants)), hl(ll.ts), products
+            )
+        return self._hl_points
+
+    def _correction(
+        self,
+        path: ReactionPath,
+        points: int | Sequence[float] | None,
+        length: float | None,
+    ) -> ISPECorrection:
+        """The ISPE correction along ``path``; makes the HL path calls."""
+        ll = self.optimize()
+        # Selection checks the s values against the path before any HL call.
+        chosen = select_points(path, DEFAULT_POINTS if points is None else points)
+        hl = self._dual_level_points()
+        products = cast(tuple[StationaryPoint, ...], ll.products)
+        hl_products = cast(tuple[StationaryPoint, ...], hl.products)
+        s0, l_range = mapped_range(
+            sum(r.energy for r in ll.reactants),
+            ll.ts.energy,
+            sum(p.energy for p in products),
+            unscaled_imaginary_frequency(ll.ts),
+            length,
+        )
+        nodes = sorted({*chosen, path.ts_index}, key=lambda i: float(path.s[i]))
+        dv = [
+            self._hl_energy(path.molecules[i]) - float(path.energies[i]) for i in nodes
+        ]
+        return ispe_correction(
+            s0,
+            l_range,
+            sum(r.energy for r in hl.reactants) - sum(r.energy for r in ll.reactants),
+            sum(p.energy for p in hl_products) - sum(p.energy for p in products),
+            path.s[nodes],
+            dv,
+        )
+
+    def _corrected_path(
+        self, path: ReactionPath, correction: ISPECorrection
+    ) -> ReactionPath:
+        hl = self._dual_level_points()
+        return dual_level_path(path, correction, sum(r.energy for r in hl.reactants))
+
+    def _dual_level_result(
+        self,
+        ll: StationaryPoints,
+        hl: StationaryPoints,
+        correction: ISPECorrection | None,
+    ) -> DualLevelResult:
+        def barrier(points: StationaryPoints) -> float:
+            v = zpe_energy(points.ts) - sum(zpe_energy(r) for r in points.reactants)
+            return v * HARTREE_TO_KCAL_PER_MOL
+
+        def energies(
+            species: tuple[StationaryPoint, ...] | None,
+        ) -> tuple[float, ...] | None:
+            return None if species is None else tuple(sp.energy for sp in species)
+
+        return DualLevelResult(
+            ll_level=self.engine.level.key(),
+            hl_level=cast(Engine, self.high_level).level.key(),
+            ll_reactants=cast(tuple[float, ...], energies(ll.reactants)),
+            hl_reactants=cast(tuple[float, ...], energies(hl.reactants)),
+            ll_ts=ll.ts.energy,
+            hl_ts=hl.ts.energy,
+            ll_products=energies(ll.products),
+            hl_products=energies(hl.products),
+            barrier_ll_kcal=barrier(ll),
+            barrier_hl_kcal=barrier(hl),
+            correction=correction,
         )
 
     def compute_mep(
@@ -587,9 +812,11 @@ class Reaction:
         def compute(index: int, x: FloatArray) -> MEPPoint:
             mol = mol0.replace(coords=from_mass_scaled(mol0, x))
             wanted = index % every == 0
-            result = self.engine.compute(mol, hessian=wanted)
-            energy, gradient = result.energy, result.gradient
-            hessian = result.hessian if wanted else None
+            result = self.engine.compute(
+                mol, derivatives="hessian" if wanted else "gradient"
+            )
+            energy, gradient = result.energy, result.require("gradient")
+            hessian = result.require("hessian") if wanted else None
             raw[index] = _PointRecord(index, mol, energy, gradient)
             return MEPPoint(
                 index,

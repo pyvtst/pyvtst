@@ -4,7 +4,8 @@
 run :func:`g16_main` and :func:`formchk_main` with the current interpreter.
 
 Fake ``g16 job.gjf`` reads the deck, evaluates the LEPS surface at its
-geometry (``Force``: energy and gradient; ``Freq``: also the Hessian) or
+geometry (``SP``: energy only; ``Force``: energy and gradient; ``Freq``:
+also the Hessian) or
 optimizes on it (``Opt``: Newton steps to a minimum, or to a first-order
 saddle point with ``TS``), and writes ``job.log`` with the marker lines
 Gaussian prints and ``job.chk`` as JSON. Every call appends its deck to a
@@ -171,7 +172,10 @@ def g16_main(argv: list[str], calls: str) -> int:
         if " freq" in job:
             hessian = engine.hessian(mol)
         log.append(NORMAL)
-    energy, gradient = engine.energy(mol), engine.gradient(mol)
+    energy = engine.energy(mol)
+    # A single point writes no gradient to the checkpoint, as in Gaussian.
+    single_point = not any(word in job for word in (" opt", " force", " freq"))
+    gradient = None if single_point else engine.gradient(mol)
 
     out = mol.coords[:, [1, 0, 2]] if mode == "reoriented" else mol.coords
     chk: dict[str, Any] = {
@@ -179,7 +183,7 @@ def g16_main(argv: list[str], calls: str) -> int:
         "numbers": [1] * mol.n_atoms,
         "coords": out.ravel().tolist(),
         "energy": energy,
-        "gradient": np.ravel(gradient).tolist(),
+        "gradient": None if gradient is None else np.ravel(gradient).tolist(),
         "hessian": None
         if hessian is None
         else hessian[np.tril_indices(3 * mol.n_atoms)].tolist(),
@@ -290,8 +294,9 @@ def formchk_main(argv: list[str], calls: str) -> int:
         f"{'Virial Ratio':<40}   R     {2.0:22.15E}\n",
         f"{'Total Energy':<40}   R     {data['energy']:22.15E}\n",
         f"{'Unrestricted':<40}   L     {'F':>12}\n",
-        _reals("Cartesian Gradient", data["gradient"]),
     ]
+    if data["gradient"] is not None:
+        parts.append(_reals("Cartesian Gradient", data["gradient"]))
     if data["hessian"] is not None:
         parts.append(_reals("Cartesian Force Constants", data["hessian"]))
     parts.append(_header("Fake logical flags", "L", 3) + "  T F T\n")

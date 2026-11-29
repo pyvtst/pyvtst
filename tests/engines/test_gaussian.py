@@ -131,7 +131,7 @@ def test_results_match_the_reference_surface(engine):
 
 def test_force_job_gives_energy_and_gradient(engine, fake_gaussian):
     mol = tilted_h3()
-    result = engine.compute(mol, hessian=False)
+    result = engine.compute(mol, derivatives="gradient")
     assert fake_gaussian.count == 1
     assert " Force " in fake_gaussian.routes()[0]
     assert result.hessian is None
@@ -142,7 +142,7 @@ def test_force_job_gives_energy_and_gradient(engine, fake_gaussian):
 
 def test_freq_job_gives_all_three(engine, fake_gaussian):
     mol = tilted_h3()
-    result = engine.compute(mol, hessian=True)
+    result = engine.compute(mol, derivatives="hessian")
     assert fake_gaussian.count == 1
     assert " Freq=NoRaman " in fake_gaussian.routes()[0]
     leps = LEPSEngine()
@@ -158,7 +158,38 @@ def test_each_call_runs_a_job(engine, fake_gaussian):
     engine.hessian(mol)
     routes = fake_gaussian.routes()
     assert len(routes) == 3
-    assert [" Freq=NoRaman " in r for r in routes] == [False, False, True]
+    assert [r.split()[2] for r in routes] == ["SP", "Force", "Freq=NoRaman"]
+
+
+def test_energy_runs_a_single_point(engine, fake_gaussian):
+    mol = tilted_h3()
+    energy = engine.energy(mol)
+    assert fake_gaussian.count == 1
+    route = fake_gaussian.routes()[0]
+    assert " SP " in route
+    assert "Force" not in route
+    assert "Freq" not in route
+    assert energy == pytest.approx(LEPSEngine().energy(mol), abs=1e-8)
+
+
+def test_gradient_serves_energy_through_a_cached_engine(engine, fake_gaussian):
+    cached = CachedEngine(engine, MemoryStore())
+    mol = tilted_h3()
+    cached.gradient(mol)
+    cached.energy(mol)
+    assert fake_gaussian.count == 1
+
+
+def test_energy_then_gradient_through_a_cached_engine(engine, fake_gaussian):
+    cached = CachedEngine(engine, MemoryStore())
+    mol = tilted_h3()
+    energy = cached.energy(mol)
+    cached.gradient(mol)
+    routes = fake_gaussian.routes()
+    assert [r.split()[2] for r in routes] == ["SP", "Force"]
+    assert engine.compute(mol, derivatives="gradient").energy == pytest.approx(
+        energy, abs=1e-10
+    )
 
 
 def test_results_do_not_depend_on_the_order_of_requests(fake_gaussian):
@@ -197,7 +228,9 @@ def test_reference_prefix(fake_gaussian, reference, mult, method):
     h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]])
     mol = h2 if mult == 1 else tilted_h3()
     engine.energy(mol)
-    assert fake_gaussian.routes()[0].startswith(f"#P {method}/3-21g Force ")
+    engine.gradient(mol)
+    assert fake_gaussian.routes()[0].startswith(f"#P {method}/3-21g SP ")
+    assert fake_gaussian.routes()[1].startswith(f"#P {method}/3-21g Force ")
 
 
 def test_restricted_open_shell_rejected_before_running(fake_gaussian):
@@ -216,7 +249,7 @@ def test_scf_failure(engine, monkeypatch):
         engine.energy(tilted_h3())
     message = str(info.value)
     assert message.startswith("hf/3-21g?")
-    assert "Force for H3: Gaussian reported an error termination" in message
+    assert "SP for H3: Gaussian reported an error termination" in message
     assert "Convergence failure -- run terminated." in message
 
 
@@ -277,7 +310,7 @@ def test_kept_files(fake_gaussian, tmp_path):
     engine.energy(mol)
     engine.hessian(mol.replace(coords=mol.coords * 1.01))
     jobs = sorted(workdir.iterdir())
-    assert [job.name for job in jobs] == ["0001-force-H3", "0002-freq-H3"]
+    assert [job.name for job in jobs] == ["0001-sp-H3", "0002-freq-H3"]
     for job in jobs:
         assert {p.name for p in job.iterdir()} >= {"job.gjf", "job.log", "job.fchk"}
 

@@ -27,7 +27,13 @@ import scipy.optimize
 from pyvtst import Molecule
 from pyvtst.core.finite_difference import fd_hessian
 from pyvtst.core.units import ANGSTROM_TO_BOHR, EV_TO_HARTREE
-from pyvtst.ports import Engine, EngineResult, LevelOfTheory
+from pyvtst.ports import (
+    Derivatives,
+    Engine,
+    EngineResult,
+    LevelOfTheory,
+    check_derivatives,
+)
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -37,17 +43,17 @@ R0 = 0.7416 * ANGSTROM_TO_BOHR  # bohr
 K = 0.18
 
 
-def _pair(r: float) -> tuple[float, float, float, float]:
+def _pair(r: float, k: float = K) -> tuple[float, float, float, float]:
     """Return Q, J and their derivatives dQ/dr, dJ/dr for one pair."""
     a = np.exp(-BETA * (r - R0))
     e1 = D * (a * a - 2.0 * a)
     e3 = 0.5 * D * (a * a + 2.0 * a)
     de1 = -2.0 * BETA * D * a * (a - 1.0)
     de3 = -BETA * D * a * (a + 1.0)
-    q = 0.5 * (e1 * (1 + K) + e3 * (1 - K))
-    j = 0.5 * (e1 * (1 + K) - e3 * (1 - K))
-    dq = 0.5 * (de1 * (1 + K) + de3 * (1 - K))
-    dj = 0.5 * (de1 * (1 + K) - de3 * (1 - K))
+    q = 0.5 * (e1 * (1 + k) + e3 * (1 - k))
+    j = 0.5 * (e1 * (1 + k) - e3 * (1 - k))
+    dq = 0.5 * (de1 * (1 + k) + de3 * (1 - k))
+    dj = 0.5 * (de1 * (1 + k) - de3 * (1 - k))
     return q, j, dq, dj
 
 
@@ -57,18 +63,35 @@ class LEPSEngine(Engine):
     One atom has energy 0 and two atoms follow the Morse curve. Charge and
     multiplicity are ignored. The gradient is analytic; the Hessian is the
     finite difference of the gradient with a 1e-4 bohr step.
+
+    Args:
+        k: Sato parameter. Another value gives another surface, for example a
+            second level of theory in dual-level tests.
+        offset: Energy in hartree added for each atom. It moves every energy
+            by ``offset * n_atoms`` and does not change the gradient, so
+            barriers and reaction energies stay the same.
+
+    Both settings are part of :attr:`level`; ``offset`` only when it is not 0,
+    so the default level is the same as before the settings existed.
     """
 
-    def __init__(self) -> None:
-        self._level = LevelOfTheory("leps", "none", (("k", K),))
+    def __init__(self, k: float = K, offset: float = 0.0) -> None:
+        self._k = float(k)
+        self._offset = float(offset)
+        options: list[tuple[str, float]] = [("k", self._k)]
+        if self._offset != 0.0:
+            options.append(("offset", self._offset))
+        self._level = LevelOfTheory("leps", "none", tuple(options))
 
     @property
     def level(self) -> LevelOfTheory:
         return self._level
 
-    def compute(self, mol: Molecule, *, hessian: bool) -> EngineResult:
+    def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
         energy, gradient = self._energy_gradient(mol)
-        if not hessian:
+        if check_derivatives(derivatives) == "energy":
+            return EngineResult(energy)
+        if derivatives == "gradient":
             return EngineResult(energy, gradient)
         full = fd_hessian(
             lambda x: self._energy_gradient(mol.replace(coords=x))[1],
@@ -78,6 +101,11 @@ class LEPSEngine(Engine):
         return EngineResult(energy, gradient, full)
 
     def _energy_gradient(self, mol: Molecule) -> tuple[float, FloatArray]:
+        energy, grad = self._surface(mol)
+        return energy + self._offset * mol.n_atoms, grad
+
+    def _surface(self, mol: Molecule) -> tuple[float, FloatArray]:
+        k = self._k
         if any(s != "H" for s in mol.symbols):
             raise ValueError(f"LEPSEngine: only H atoms, got {mol.symbols}")
         if mol.n_atoms > 3:
@@ -94,14 +122,14 @@ class LEPSEngine(Engine):
             d = x[p1] - x[p2]
             r = float(np.linalg.norm(d))
             units.append(d / r)  # dr/dx_i; dr/dx_j is its negative
-            terms.append(_pair(r))
+            terms.append(_pair(r, k))
 
         if mol.n_atoms == 2:
             # Q + J = E1 (1 + k), the singlet Morse curve.
             q0, j0, dq0, dj0 = terms[0]
-            grad[0] = (dq0 + dj0) / (1 + K) * units[0]
+            grad[0] = (dq0 + dj0) / (1 + k) * units[0]
             grad[1] = -grad[0]
-            return (q0 + j0) / (1 + K), grad
+            return (q0 + j0) / (1 + k), grad
 
         q = np.array([t[0] for t in terms])
         j = np.array([t[1] for t in terms])
@@ -109,13 +137,13 @@ class LEPSEngine(Engine):
         dj = np.array([t[3] for t in terms])
         w = 0.5 * ((j[0] - j[1]) ** 2 + (j[1] - j[2]) ** 2 + (j[2] - j[0]) ** 2)
         root = np.sqrt(w)
-        energy = (q.sum() - root) / (1 + K)
+        energy = (q.sum() - root) / (1 + k)
         # dW/dJ_p = 2 J_p - (sum of the other two J). When all J are equal
         # (equilateral, or all atoms far apart) the root has a cusp; take the
         # symmetric choice of a zero contribution there instead of 0/0.
         dw_dj = 3.0 * j - j.sum()
         droot = 0.5 * dw_dj * dj / root if root > 0 else np.zeros(3)
-        de_dr = (dq - droot) / (1 + K)
+        de_dr = (dq - droot) / (1 + k)
         for (p1, p2), g, u in zip(pairs, de_dr, units, strict=True):
             grad[p1] += g * u
             grad[p2] -= g * u

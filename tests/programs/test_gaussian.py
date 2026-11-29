@@ -7,10 +7,12 @@ from pyvtst import Molecule
 from pyvtst.programs.gaussian import (
     FORCE_JOB,
     FREQ_JOB,
+    SP_JOB,
     Fchk,
     RunSettings,
     build_deck,
     fchk_coordinates,
+    fchk_energy,
     fchk_results,
     job_name,
     normalize_keywords,
@@ -97,6 +99,7 @@ def deck(mol, job, reference="auto", keywords="scf=tight", title="force"):
 @pytest.mark.parametrize(
     ("job", "route_job"),
     [
+        (SP_JOB, "SP"),
         (FORCE_JOB, "Force"),
         (FREQ_JOB, "Freq=NoRaman"),
         (
@@ -151,7 +154,9 @@ def reals(name, values):
     return header(name, "R", len(values)) + "".join(rows)
 
 
-def fchk_text(mol, *, coords=None, numbers=None, hessian=True, energy=-1.5):
+def fchk_text(
+    mol, *, coords=None, numbers=None, hessian=True, energy=-1.5, gradient=True
+):
     n = 3 * mol.n_atoms
     coords = mol.coords if coords is None else coords
     numbers = [1] * mol.n_atoms if numbers is None else numbers
@@ -169,8 +174,9 @@ def fchk_text(mol, *, coords=None, numbers=None, hessian=True, energy=-1.5):
         + reals("Current cartesian coordinates", np.ravel(coords).tolist())
         + f"{'Total Energy':<40}   R     {energy:22.15E}\n"
         + f"{'Unrestricted':<40}   L     {'F':>12}\n"
-        + reals("Cartesian Gradient", [0.01 * i for i in range(n)])
     )
+    if gradient:
+        text += reals("Cartesian Gradient", [0.01 * i for i in range(n)])
     if hessian:
         text += reals("Cartesian Force Constants", lower)
     return text + header("Flags", "L", 2) + "  T F\n"
@@ -187,9 +193,10 @@ def test_fchk_entries():
 
 def test_fchk_results_expand_the_lower_triangle():
     energy, gradient, hessian = fchk_results(
-        parse_fchk(fchk_text(H2)), H2, hessian=True
+        parse_fchk(fchk_text(H2)), H2, derivatives="hessian"
     )
     assert energy == -1.5
+    assert gradient is not None
     np.testing.assert_allclose(gradient, np.arange(6).reshape(2, 3) * 0.01)
     assert hessian is not None
     assert hessian.shape == (6, 6)
@@ -204,25 +211,51 @@ def test_fchk_results_expand_the_lower_triangle():
 
 def test_fchk_results_without_hessian():
     _, _, hessian = fchk_results(
-        parse_fchk(fchk_text(H2, hessian=False)), H2, hessian=False
+        parse_fchk(fchk_text(H2, hessian=False)), H2, derivatives="gradient"
     )
     assert hessian is None
 
 
+def test_single_point_energy_without_a_gradient():
+    text = fchk_text(H3, hessian=False, gradient=False, energy=-1.625)
+    assert fchk_energy(parse_fchk(text), H3) == -1.625
+    with pytest.raises(ValueError, match="'Cartesian Gradient'"):
+        fchk_results(parse_fchk(text), H3, derivatives="gradient")
+
+
+def test_single_point_energy_checks_the_geometry():
+    swapped = H3.coords[:, [1, 0, 2]]
+    text = fchk_text(H3, coords=swapped, hessian=False, gradient=False)
+    with pytest.raises(ValueError, match="reoriented"):
+        fchk_energy(parse_fchk(text), H3)
+
+
+def test_single_point_energy_needs_the_total_energy():
+    text = fchk_text(H3, hessian=False, gradient=False).replace(
+        "Total Energy", "Other Energy"
+    )
+    with pytest.raises(ValueError, match="'Total Energy'"):
+        fchk_energy(parse_fchk(text), H3)
+
+
 def test_missing_hessian_reported():
     with pytest.raises(ValueError, match="'Cartesian Force Constants'"):
-        fchk_results(parse_fchk(fchk_text(H2, hessian=False)), H2, hessian=True)
+        fchk_results(
+            parse_fchk(fchk_text(H2, hessian=False)), H2, derivatives="hessian"
+        )
 
 
 def test_reoriented_geometry_rejected():
     swapped = H3.coords[:, [1, 0, 2]]
     with pytest.raises(ValueError, match="reoriented"):
-        fchk_results(parse_fchk(fchk_text(H3, coords=swapped)), H3, hessian=False)
+        fchk_results(
+            parse_fchk(fchk_text(H3, coords=swapped)), H3, derivatives="gradient"
+        )
 
 
 def test_geometry_within_tolerance_accepted():
     shifted = H3.coords + 4e-7
-    fchk_results(parse_fchk(fchk_text(H3, coords=shifted)), H3, hessian=False)
+    fchk_results(parse_fchk(fchk_text(H3, coords=shifted)), H3, derivatives="gradient")
 
 
 def test_wrong_atoms_rejected():
@@ -408,3 +441,12 @@ def test_job_directories_are_numbered_in_run_order(settings, tmp_path):
 )
 def test_job_name(name, expected):
     assert job_name("ts", H2.replace(name=name)) == expected
+
+
+def test_fchk_results_up_to_the_energy():
+    text = fchk_text(H3, hessian=False, gradient=False, energy=-1.625)
+    assert fchk_results(parse_fchk(text), H3, derivatives="energy") == (
+        -1.625,
+        None,
+        None,
+    )
