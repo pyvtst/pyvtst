@@ -35,6 +35,23 @@ uv sync --all-extras    # dev tools + all optional adapters
 3. Run the checks below.
 4. Open a pull request against `main` and describe what changed and why.
 
+## Use of AI
+
+You can use AI tools when you work on PyVTST. All contributions, such as
+issues, pull requests and comments, must have good quality and correct
+content, and a person must check them before they are sent.
+
+If an AI tool wrote part of your contribution, read that part and check it
+yourself. Make sure that you understand each change and can explain it in a
+review. We can close a contribution that does not meet these standards,
+without a full review and without a reply. For example, we close a pull
+request when:
+
+- the change does not meet the standards in this guide, such as tests,
+  checks and cited sources;
+- the author cannot answer questions about the change in the review;
+- the description does not clearly tell what changed and why.
+
 ## Checks
 
 CI runs these on Python 3.11 to 3.14. Run them locally before you push:
