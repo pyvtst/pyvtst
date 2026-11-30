@@ -22,7 +22,8 @@ An optional high-level engine, such as CCSD(T), corrects the barrier and the
 path energies with interpolated single-point energies (dual-level ISPE).
 It optimizes the stationary points, traces the minimum-energy path and
 evaluates the rate constants from energies, gradients and Hessians computed
-with PySCF.
+with PySCF, Gaussian 16 or ORCA 6. It fits the rate constants to the Arrhenius
+and modified Arrhenius forms.
 
 > **Status: pre-alpha.** The API may change between releases.
 
@@ -65,11 +66,12 @@ result = rxn.rates([300, 500, 1000], tunneling="eckart")
 print(result.table())
 ```
 
-`theory` is `"tst"` or `"cvt"`; `tunneling` is `None`, `"wigner"`, `"eckart"`,
-`"zct"` or `"sct"`. `Molecule` reads geometries in ångström. The
+`theory` is `"tst"`, `"cvt"`, `"icvt"` or `"muvt"`; `tunneling` is `None`,
+`"wigner"`, `"eckart"`, `"zct"` or `"sct"`. `Molecule` reads geometries in
+ångström. The
 [user guide](https://github.com/pyvtst/pyvtst/blob/main/docs/user/index.md) covers
 molecules, engines, caching, reaction paths, variational TST, tunneling,
-frequency scale factors and dual-level calculations.
+frequency scale factors, dual-level calculations and Arrhenius fits.
 
 ### Input files
 

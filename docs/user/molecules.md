@@ -40,7 +40,7 @@ moved = h2.replace(coords=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.75]], units="angstrom")
 
 Use `Molecule.replace`, not `dataclasses.replace`.
 
-**Changed in this release:** earlier versions of `Molecule(...)` read
+**Changed in 0.3.0:** earlier versions of `Molecule(...)` read
 coordinates in bohr. Add `units="bohr"` to scripts that give bohr, or change
 their coordinates to ångström.
 
