@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 pyscf = pytest.importorskip("pyscf")
-from pyscf import scf  # noqa: E402
+from pyscf import cc, scf  # noqa: E402
 
 from pyvtst import Molecule  # noqa: E402
 from pyvtst.core.finite_difference import fd_hessian  # noqa: E402
@@ -221,3 +221,59 @@ def test_coupled_cluster_gives_no_gradient(h2, call):
     args = {"derivatives": "gradient"} if call == "compute" else {}
     with pytest.raises(ValueError, match="energies only"):
         getattr(engine, call)(h2, **args)
+
+
+class FakeCCSD:
+    """Stands in for pyscf.cc.CCSD, so no test runs a coupled-cluster calculation."""
+
+    def __init__(self, mf, frozen=None, *, converged=True):
+        self.mf, self.frozen, self.converged = mf, frozen, converged
+        self.max_cycle = None
+        self.e_tot = float("nan")
+
+    def kernel(self):
+        self.e_tot = self.mf.e_tot - 0.25
+
+    def ccsd_t(self):
+        return -0.125
+
+
+@pytest.fixture
+def fake_ccsd(monkeypatch):
+    """Put FakeCCSD in place of pyscf.cc.CCSD and return the solvers it makes."""
+    made = []
+
+    def make(mf, frozen=None):
+        made.append(FakeCCSD(mf, frozen))
+        return made[-1]
+
+    monkeypatch.setattr(cc, "CCSD", make)
+    return made
+
+
+@pytest.mark.parametrize(("method", "triples"), [("CCSD", 0.0), ("CCSD(T)", -0.125)])
+def test_coupled_cluster_energy_on_the_hf_reference(h2, fake_ccsd, method, triples):
+    hf = PySCFEngine("HF", "sto-3g").energy(h2)
+    result = PySCFEngine(method, "sto-3g", max_cycle=40).compute(
+        h2, derivatives="energy"
+    )
+    assert result.energy == pytest.approx(hf - 0.25 + triples, abs=1e-9)
+    assert result.gradient is None
+    assert result.hessian is None
+    (solver,) = fake_ccsd
+    assert isinstance(solver.mf, scf.hf.RHF)
+    assert solver.mf.converged
+    assert (solver.frozen, solver.max_cycle) == (None, 40)
+
+
+def test_frozen_core_freezes_the_chemical_core(water, fake_ccsd):
+    PySCFEngine("CCSD", "sto-3g", frozen_core=True).energy(water)
+    assert fake_ccsd[0].frozen == 1
+
+
+def test_coupled_cluster_not_converged(h2, monkeypatch):
+    monkeypatch.setattr(
+        cc, "CCSD", lambda mf, frozen=None: FakeCCSD(mf, frozen, converged=False)
+    )
+    with pytest.raises(EngineError, match="amplitudes did not converge for H2"):
+        PySCFEngine("CCSD(T)", "sto-3g").energy(h2)

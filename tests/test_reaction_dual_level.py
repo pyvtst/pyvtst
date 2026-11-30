@@ -256,6 +256,11 @@ def test_dual_level_path_without_products():
         reaction(high_level=hl_engine(), products=False).dual_level_path()
 
 
+def test_dual_level_path_must_be_a_reaction_path():
+    with pytest.raises(TypeError, match="ReactionPath"):
+        reaction(high_level=hl_engine()).dual_level_path([0.0, 0.1])
+
+
 def test_dual_level_path_of_a_given_path():
     rxn = reaction(high_level=hl_engine())
     wide = rxn.compute_mep(s_min=-0.8, s_max=0.8)
