@@ -25,6 +25,7 @@ STEP = 1e-5
 SKEW = Molecule(
     ["C", "O", "N", "H"],
     [[0.1, 0.2, -0.3], [1.9, 0.1, 0.4], [2.5, 1.8, -0.2], [4.1, 2.0, 0.9]],
+    units="bohr",
 )
 ALL_KINDS: list[Internal] = [
     ("bond", 0, 1),
@@ -114,7 +115,7 @@ def re_entry(entry):
 
 def test_values():
     x = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]])
-    mol = Molecule(["C", "C", "C", "C"], x)
+    mol = Molecule(["C", "C", "C", "C"], x, units="bohr")
     q = values(mol, [("bond", 0, 1), ("angle", 0, 1, 2), ("torsion", 0, 1, 2, 3)])
     np.testing.assert_allclose(q, [1.0, np.pi / 2, np.pi / 2], rtol=0, atol=1e-14)
 
@@ -158,7 +159,7 @@ def test_linear_bend_is_zero_when_collinear():
 def test_linear_bend_components_follow_the_bend():
     # e_1 lies in the bending plane, so all of the bend is in the first
     # component and none in the second.
-    mol = Molecule(["O", "C", "O"], SKEW.coords[:3])
+    mol = Molecule(["O", "C", "O"], SKEW.coords[:3], units="bohr")
     q = values(mol, [("linear_bend", 0, 1, 2)])
     assert q[0] > 0.5
     assert q[1] == pytest.approx(0.0, abs=1e-14)
@@ -229,7 +230,7 @@ def abstraction_ts():
     a_c = np.deg2rad(15.0)
     hc = hb + 1.75 * np.array([np.cos(a_c), -np.sin(a_c), 0.0])
     coords = np.array([np.zeros(3), ha, hb, hc])
-    return Molecule(["O", "H", "H", "H"], coords, mult=2)
+    return Molecule(["O", "H", "H", "H"], coords, mult=2, units="bohr")
 
 
 def test_abstraction_transition_state():
@@ -251,6 +252,7 @@ def two_h2():
     return Molecule(
         ["H"] * 4,
         [[-r, 0.5, 0.0], [0.0, 0.0, 0.0], [6.0, 0.0, 0.0], [6.0 + r, 0.3, 0.6]],
+        units="bohr",
     )
 
 
@@ -262,7 +264,9 @@ def test_separated_fragments():
 
 def test_ties_go_to_the_lowest_pair():
     # Atom 1 is 2.5 bohr from both 0 and 2, too far to be bonded.
-    mol = Molecule(["He"] * 3, [[-2.5, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.5, 0.0]])
+    mol = Molecule(
+        ["He"] * 3, [[-2.5, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.5, 0.0]], units="bohr"
+    )
     assert [c for c in auto_internals(mol) if c[0] == "bond"] == [
         ("bond", 0, 1),
         ("bond", 1, 2),
@@ -270,7 +274,7 @@ def test_ties_go_to_the_lowest_pair():
 
 
 def test_single_atom_has_no_coordinates():
-    assert auto_internals(Molecule(["He"], [[0.0, 0.0, 0.0]])) == ()
+    assert auto_internals(Molecule(["He"], [[0.0, 0.0, 0.0]], units="bohr")) == ()
 
 
 def test_order_is_bonds_angles_linear_bends_torsions():

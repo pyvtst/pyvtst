@@ -12,7 +12,8 @@ Shared by :class:`pyvtst.engines.GaussianEngine` and
   followed, for arrays, by the values in rows (5 reals or 6 integers per row,
   5 strings of 12 characters, 72 logicals).
 - ``NoSymm`` keeps the input orientation, so ``.fchk`` arrays are in the
-  input's atom order and frame; ``Units=AU`` reads coordinates in bohr.
+  input's atom order and frame; ``Units=Ang`` reads coordinates in
+  angstrom. The ``.fchk`` arrays are always in atomic units.
 - ``Opt`` logs ``Step number <n>`` for each geometry and ``Stationary point
   found`` on convergence, and ``Number of steps exceeded`` or ``Optimization
   stopped`` when it gives up.
@@ -194,7 +195,7 @@ def build_deck(
     nprocs: int,
     memory: str,
 ) -> str:
-    """The Gaussian input for one job on ``mol``, coordinates in bohr.
+    """The Gaussian input for one job on ``mol``, coordinates in angstrom.
 
     Raises:
         ValueError: see :func:`reference_prefix`.
@@ -202,12 +203,14 @@ def build_deck(
     prefix = reference_prefix(reference, mol.mult)
     route = " ".join(
         part
-        for part in (f"#P {prefix}{method}/{basis}", job, "NoSymm Units=AU", keywords)
+        for part in (f"#P {prefix}{method}/{basis}", job, "NoSymm Units=Ang", keywords)
         if part
     )
     atoms = "".join(
         f"{symbol} {x:.12f} {y:.12f} {z:.12f}\n"
-        for symbol, (x, y, z) in zip(mol.symbols, mol.coords.tolist(), strict=True)
+        for symbol, (x, y, z) in zip(
+            mol.symbols, mol.coords_angstrom.tolist(), strict=True
+        )
     )
     return (
         f"%NProcShared={nprocs}\n"

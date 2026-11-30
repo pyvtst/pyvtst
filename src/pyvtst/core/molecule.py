@@ -6,13 +6,15 @@ import dataclasses
 import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, SupportsIndex
+from typing import Any, Literal, SupportsIndex
 
 import numpy as np
 import numpy.typing as npt
 
 from pyvtst.core.elements import canonical_symbol, element
 from pyvtst.core.units import BOHR_TO_ANGSTROM
+
+LengthUnit = Literal["angstrom", "bohr"]
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -31,9 +33,11 @@ class Molecule:
         symmetry_number: Rotational symmetry number.
         name: Optional label.
 
-    Instances are immutable and compare by value; use :meth:`replace` to get a
-    modified copy. They are deliberately unhashable. Readers and writers for
-    XYZ files, ASE and SMILES live in :mod:`pyvtst.io`.
+    The constructor reads ``coords`` in ångström by default; pass
+    ``units="bohr"`` for bohr input. It always stores bohr. Instances are
+    immutable and compare by value; use :meth:`replace` to get a modified copy.
+    They are deliberately unhashable. Readers and writers for XYZ files, ASE
+    and SMILES live in :mod:`pyvtst.io`.
     """
 
     # The constructor accepts array-like input and normalizes it, so it is
@@ -55,9 +59,11 @@ class Molecule:
         masses: npt.ArrayLike | None = None,
         symmetry_number: SupportsIndex = 1,
         name: str = "",
+        *,
+        units: LengthUnit = "angstrom",
     ) -> None:
         syms = _symbols(symbols)
-        xyz = _coords(coords, len(syms))
+        xyz = _coords(coords, len(syms), units)
         m = _masses(masses, syms)
         q = operator.index(charge)
         spin = operator.index(mult)
@@ -91,18 +97,33 @@ class Molecule:
 
     __hash__ = None  # type: ignore[assignment]
 
-    def replace(self, **changes: Any) -> Molecule:
+    def replace(self, *, units: LengthUnit | None = None, **changes: Any) -> Molecule:
         """Return a validated copy with the given fields replaced.
 
+        A field that is not replaced keeps its stored value. Replacement
+        ``coords`` are in bohr, the unit of :attr:`coords`, unless ``units``
+        is ``"angstrom"``. ``units`` without ``coords`` raises ``ValueError``.
         If ``symbols`` change and ``masses`` is not given, the new molecule gets
         default masses for its new elements rather than the old masses.
+
+        Use this method, not :func:`dataclasses.replace`, which would read the
+        stored bohr coordinates in the constructor's default unit.
         """
+        if units is not None and "coords" not in changes:
+            raise ValueError("units: only valid together with new coords")
+        values: dict[str, Any] = {
+            f.name: getattr(self, f.name) for f in dataclasses.fields(self)
+        }
+        values.update(changes)
         if "symbols" in changes and "masses" not in changes:
             symbols = tuple(changes["symbols"])
-            changes["symbols"] = symbols
+            values["symbols"] = symbols
             if tuple(canonical_symbol(s) for s in symbols) != self.symbols:
-                changes["masses"] = None
-        return dataclasses.replace(self, **changes)
+                values["masses"] = None
+        return Molecule(**values, units="bohr" if units is None else units)
+
+    def __replace__(self, **changes: Any) -> Molecule:
+        return self.replace(**changes)
 
     @property
     def n_atoms(self) -> int:
@@ -132,7 +153,9 @@ def _symbols(symbols: Iterable[str]) -> tuple[str, ...]:
     return syms
 
 
-def _coords(coords: npt.ArrayLike, n_atoms: int) -> FloatArray:
+def _coords(coords: npt.ArrayLike, n_atoms: int, units: str) -> FloatArray:
+    if units not in ("angstrom", "bohr"):
+        raise ValueError(f"units: expected 'angstrom' or 'bohr', got {units!r}")
     try:
         xyz = np.array(coords, dtype=np.float64)
     except (TypeError, ValueError) as exc:
@@ -144,6 +167,8 @@ def _coords(coords: npt.ArrayLike, n_atoms: int) -> FloatArray:
         )
     if not np.all(np.isfinite(xyz)):
         raise ValueError("coords: all coordinates must be finite")
+    if units == "angstrom":
+        xyz = xyz / BOHR_TO_ANGSTROM
     return xyz
 
 

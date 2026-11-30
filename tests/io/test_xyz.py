@@ -60,6 +60,7 @@ def test_round_trip(tmp_path):
         masses=masses,
         symmetry_number=1,
         name="HDO+",
+        units="bohr",
     )
     path = tmp_path / "out.xyz"
     write_xyz(original, path)

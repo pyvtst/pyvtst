@@ -43,8 +43,10 @@ def moving_path():
 
 
 def products():
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.45]], symmetry_number=2)
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    h2 = Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.45]], symmetry_number=2, units="bohr"
+    )
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     return [
         StationaryPoint.from_frequencies(h2, -1.18, [4300.0]),
         StationaryPoint.from_frequencies(h, -0.49, []),

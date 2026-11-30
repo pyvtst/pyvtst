@@ -49,8 +49,8 @@ def test_composite_method_without_a_basis(fake_orca):
     engine.gradient(tilted_h3())
     engine.energy(tilted_h3())
     assert fake_orca.keyword_lines() == [
-        "! r2scan-3c EnGrad Bohrs",
-        "! r2scan-3c SP TightSCF Bohrs",
+        "! r2scan-3c EnGrad Angs",
+        "! r2scan-3c SP TightSCF Angs",
     ]
 
 
@@ -177,14 +177,14 @@ def test_results_match_the_reference_surface(engine):
 
 def test_gradient_job_gives_energy_and_gradient(engine, fake_orca):
     result = engine.compute(tilted_h3(), derivatives="gradient")
-    assert fake_orca.keyword_lines() == ["! hf 3-21g EnGrad Bohrs"]
+    assert fake_orca.keyword_lines() == ["! hf 3-21g EnGrad Angs"]
     assert result.hessian is None
 
 
 def test_hessian_job_gives_all_three(engine, fake_orca):
     mol = tilted_h3()
     result = engine.compute(mol, derivatives="hessian")
-    assert fake_orca.keyword_lines() == ["! hf 3-21g EnGrad Freq Bohrs"]
+    assert fake_orca.keyword_lines() == ["! hf 3-21g EnGrad Freq Angs"]
     leps = LEPSEngine()
     assert result.energy == pytest.approx(leps.energy(mol), abs=1e-8)
     np.testing.assert_allclose(result.gradient, leps.gradient(mol), atol=1e-8)
@@ -195,7 +195,7 @@ def test_numerical_hessian(fake_orca):
     engine = OrcaEngine("MP2", "3-21G", hessian="numerical")
     mol = tilted_h3()
     result = engine.compute(mol, derivatives="hessian")
-    assert fake_orca.keyword_lines() == ["! mp2 3-21g EnGrad NumFreq Bohrs"]
+    assert fake_orca.keyword_lines() == ["! mp2 3-21g EnGrad NumFreq Angs"]
     np.testing.assert_allclose(
         result.require("gradient"), LEPSEngine().gradient(mol), atol=1e-8
     )
@@ -219,9 +219,9 @@ def test_each_call_runs_one_job(engine, fake_orca):
     engine.gradient(mol)
     engine.hessian(mol)
     assert fake_orca.keyword_lines() == [
-        "! hf 3-21g SP TightSCF Bohrs",
-        "! hf 3-21g EnGrad Bohrs",
-        "! hf 3-21g EnGrad Freq Bohrs",
+        "! hf 3-21g SP TightSCF Angs",
+        "! hf 3-21g EnGrad Angs",
+        "! hf 3-21g EnGrad Freq Angs",
     ]
 
 
@@ -239,7 +239,7 @@ def test_energy_runs_a_single_point(engine, fake_orca):
 def test_single_point_keeps_the_users_scf_convergence(fake_orca):
     engine = OrcaEngine("HF", "3-21G", keywords="VeryTightSCF")
     engine.energy(tilted_h3())
-    assert fake_orca.keyword_lines() == ["! hf 3-21g verytightscf SP Bohrs"]
+    assert fake_orca.keyword_lines() == ["! hf 3-21g verytightscf SP Angs"]
 
 
 def test_single_point_without_a_final_energy(engine, monkeypatch):
@@ -284,6 +284,7 @@ def test_real_single_point_matches_the_gradient_energy(keywords):
     water = Molecule(
         ["O", "H", "H"],
         [[0.0, 0.0, 0.2214], [0.0, 1.4304, -0.8857], [0.0, -1.4304, -0.8857]],
+        units="bohr",
     )
     assert engine.energy(water) == pytest.approx(
         engine.compute(water, derivatives="gradient").energy, abs=1e-9
@@ -305,15 +306,15 @@ def test_one_run_per_geometry_through_a_cached_engine(engine, fake_orca):
 @pytest.mark.parametrize(
     ("reference", "mult", "line"),
     [
-        ("auto", 2, "! hf 3-21g EnGrad Bohrs"),
-        ("unrestricted", 1, "! UHF hf 3-21g EnGrad Bohrs"),
-        ("unrestricted", 2, "! UHF hf 3-21g EnGrad Bohrs"),
-        ("restricted", 1, "! RHF hf 3-21g EnGrad Bohrs"),
+        ("auto", 2, "! hf 3-21g EnGrad Angs"),
+        ("unrestricted", 1, "! UHF hf 3-21g EnGrad Angs"),
+        ("unrestricted", 2, "! UHF hf 3-21g EnGrad Angs"),
+        ("restricted", 1, "! RHF hf 3-21g EnGrad Angs"),
     ],
 )
 def test_reference_keyword(fake_orca, reference, mult, line):
     engine = OrcaEngine("HF", "3-21G", reference=reference)
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]])
+    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], units="bohr")
     mol = h2 if mult == 1 else tilted_h3()
     engine.gradient(mol)
     engine.energy(mol)

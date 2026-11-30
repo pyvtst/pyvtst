@@ -187,13 +187,16 @@ from pyvtst import Molecule
 from pyvtst.core.rates import tst_rate
 from pyvtst.core.stationary import StationaryPoint
 
-h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.40]], symmetry_number=2)
+h2 = Molecule(
+    ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.40]], symmetry_number=2, units="bohr"
+)
 h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
 h3 = Molecule(
     ["H", "H", "H"],
-    [[0.0, 0.0, -1.76], [0.0, 0.0, 0.0], [0.0, 0.0, 1.76]],  # bohr
+    [[0.0, 0.0, -1.76], [0.0, 0.0, 0.0], [0.0, 0.0, 1.76]],
     mult=2,
     symmetry_number=2,
+    units="bohr",
 )
 
 # Energies in hartree, frequencies in cm⁻¹; the imaginary one is negative.

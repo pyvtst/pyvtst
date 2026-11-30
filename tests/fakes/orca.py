@@ -249,7 +249,7 @@ def orca_main(argv: list[str], calls: str) -> int:
         return 4
     sys.stderr.write(NOISE)
     parsed = _parse(deck)
-    assert "bohrs" in parsed.keywords
+    assert "angs" in parsed.keywords
     if mode == "scf_error":
         out.write(
             "               *        SCF NOT CONVERGED AFTER   3 CYCLES         *\n"
@@ -271,7 +271,11 @@ def orca_main(argv: list[str], calls: str) -> int:
 
     engine = LEPSEngine()
     mol = Molecule(
-        parsed.symbols, parsed.coords, charge=parsed.charge, mult=parsed.mult
+        parsed.symbols,
+        parsed.coords,
+        charge=parsed.charge,
+        mult=parsed.mult,
+        units="angstrom",
     )
     numbers = [1] * mol.n_atoms
     jobdir = deck_path.parent

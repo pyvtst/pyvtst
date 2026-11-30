@@ -334,7 +334,7 @@ def test_frequencies_stay_low_level():
 
 
 def test_dual_level_point_keeps_everything_but_the_energy():
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]], units="bohr")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         point = StationaryPoint.from_frequencies(mol, -1.17, [4400.0], 0.0, 0.97)

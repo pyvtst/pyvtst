@@ -18,12 +18,15 @@ def water():
         ["O", "H", "H"],
         [[0.0, 0.0, 0.22], [0.0, 1.43, -0.89], [0.0, -1.43, -0.89]],
         name="water",
+        units="bohr",
     )
 
 
 @pytest.fixture
 def hydroxyl():
-    return Molecule(["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.83]], mult=2)
+    return Molecule(
+        ["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.83]], mult=2, units="bohr"
+    )
 
 
 def test_level_reflects_result_affecting_settings():
@@ -153,7 +156,7 @@ def test_analytic_requested_but_unavailable():
 
 
 def test_gradient_points_uphill():
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.6, 0.0, 0.0]])
+    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.6, 0.0, 0.0]], units="bohr")
     grad = PySCFEngine("HF", "sto-3g").gradient(h2)
     assert grad[1, 0] > 0
     assert grad[0, 0] == pytest.approx(-grad[1, 0])
@@ -168,7 +171,7 @@ def test_non_converged_scf_is_an_error(water):
 
 @pytest.mark.filterwarnings("ignore:Basis may be available:UserWarning")
 def test_element_missing_from_basis():
-    potassium = Molecule(["K"], [[0.0, 0.0, 0.0]], mult=2)
+    potassium = Molecule(["K"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     with pytest.raises(ValueError, match="cannot describe K"):
         PySCFEngine("HF", "cc-pvdz").energy(potassium)
 
@@ -178,7 +181,9 @@ def test_element_missing_from_basis():
 
 @pytest.fixture
 def h2():
-    return Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]], name="H2")
+    return Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]], name="H2", units="bohr"
+    )
 
 
 def test_coupled_cluster_level():

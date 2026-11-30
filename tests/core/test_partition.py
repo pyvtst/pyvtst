@@ -22,12 +22,15 @@ T_GRID = np.array([200.0, 298.15, 1000.0, 2000.0])
 
 def h2(sigma=2):
     return Molecule(
-        ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]], symmetry_number=sigma
+        ["H", "H"],
+        [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]],
+        symmetry_number=sigma,
+        units="bohr",
     )
 
 
 def argon():
-    return Molecule(["Ar"], [[0.0, 0.0, 0.0]])
+    return Molecule(["Ar"], [[0.0, 0.0, 0.0]], units="bohr")
 
 
 # Translational
@@ -100,7 +103,7 @@ def test_vibrational_rejects_non_positive_frequency():
 
 
 def test_electronic_partition_function():
-    doublet = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    doublet = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     np.testing.assert_array_equal(q_elec(doublet, T_GRID), 2.0)
 
 
@@ -169,7 +172,7 @@ def test_gibbs_energy_uses_one_bar():
 
 
 def test_thermo_of_an_atom_has_only_translation_and_spin():
-    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     sp = StationaryPoint.from_frequencies(atom, -0.5, [])
     result = thermo(sp, T_GRID)
     k_au = sc.k / HARTREE_TO_J

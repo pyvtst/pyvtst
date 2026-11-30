@@ -225,7 +225,7 @@ def test_one_run_per_geometry_through_a_cached_engine(engine, fake_gaussian):
 )
 def test_reference_prefix(fake_gaussian, reference, mult, method):
     engine = GaussianEngine("HF", "3-21G", reference=reference)
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]])
+    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], units="bohr")
     mol = h2 if mult == 1 else tilted_h3()
     engine.energy(mol)
     engine.gradient(mol)

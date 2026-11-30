@@ -33,7 +33,7 @@ def spring_hessian(coords, pairs, force_constants):
 
 
 def water():
-    return Molecule(["O", "H", "H"], WATER_COORDS, name="water")
+    return Molecule(["O", "H", "H"], WATER_COORDS, name="water", units="bohr")
 
 
 def water_hessian():
@@ -42,7 +42,7 @@ def water_hessian():
 
 def linear_triatomic(r1=1.75, r2=1.75, symbols=("H", "H", "H"), mult=2):
     coords = np.array([[-r1, 0.0, 0.0], [0.0, 0.0, 0.0], [r2, 0.0, 0.0]])
-    return Molecule(symbols, coords, mult=mult, name="H3")
+    return Molecule(symbols, coords, mult=mult, name="H3", units="bohr")
 
 
 def linear_saddle_hessian(mol, k_stretch=0.1, k_coupling=0.2, k_bend=0.02):

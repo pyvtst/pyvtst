@@ -37,13 +37,15 @@ def fake_orca(tmp_path, monkeypatch):
 
 @pytest.fixture
 def h_atom():
-    return Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H")
+    return Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H", units="bohr")
 
 
 @pytest.fixture
 def h2_stretched():
     """H2 at 1.8 bohr, beyond the 1.401 bohr equilibrium."""
-    return Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2")
+    return Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2", units="bohr"
+    )
 
 
 @pytest.fixture
@@ -54,4 +56,5 @@ def h3_ts_guess():
         [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]],
         mult=2,
         name="H3",
+        units="bohr",
     )

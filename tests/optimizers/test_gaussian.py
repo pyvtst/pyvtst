@@ -26,7 +26,9 @@ def optimizer(fake_gaussian):
 
 
 def h2(r=1.8):
-    return Molecule(["H", "H"], [[0.0, 0.0, 0.0], [r, 0.0, 0.0]], name="H2")
+    return Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [r, 0.0, 0.0]], name="H2", units="bohr"
+    )
 
 
 # --- construction and key ----------------------------------------------------
@@ -112,7 +114,7 @@ def test_cached_gaussian_engine_accepted(optimizer, engine, fake_gaussian):
     cached = CachedEngine(engine, MemoryStore())
     optimizer.minimize(h2(), cached)
     assert fake_gaussian.routes() == [
-        "#P hf/3-21g Opt=(MaxCycles=100,Tight) NoSymm Units=AU"
+        "#P hf/3-21g Opt=(MaxCycles=100,Tight) NoSymm Units=Ang"
     ]
 
 
@@ -127,7 +129,7 @@ def test_route_follows_the_level(fake_gaussian):
     assert deck.startswith("%NProcShared=4\n%Mem=2GB\n")
     assert (
         "#P Ub3lyp/def2svp Opt=(TS,CalcFC,NoEigenTest,MaxCycles=30,VeryTight) "
-        "NoSymm Units=AU int=ultrafine\n"
+        "NoSymm Units=Ang int=ultrafine\n"
     ) in deck
 
 
@@ -139,7 +141,7 @@ def test_restricted_open_shell_rejected(fake_gaussian):
 
 
 def test_reaction_optimizes_with_gaussian(engine, optimizer, fake_gaussian):
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     rxn = Reaction([h2(), h], collinear_h3(1.6, 1.9), engine, optimizer=optimizer)
     points = rxn.optimize()
     r = saddle_distance()
@@ -160,6 +162,7 @@ def test_identity_fields_preserved(optimizer, engine):
         masses=[1.0, 2.0, 3.0],
         symmetry_number=3,
         name="H3 guess",
+        units="bohr",
     )
     result = optimizer.saddle(guess, engine)
     mol = result.molecule

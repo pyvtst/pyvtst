@@ -8,19 +8,22 @@ from tests.fakes.leps import BETA, R0, D, LEPSEngine
 
 def linear_h3(r1, r2):
     return Molecule(
-        ["H"] * 3, [[-r1, 0.0, 0.0], [0.0, 0.0, 0.0], [r2, 0.0, 0.0]], mult=2
+        ["H"] * 3,
+        [[-r1, 0.0, 0.0], [0.0, 0.0, 0.0], [r2, 0.0, 0.0]],
+        mult=2,
+        units="bohr",
     )
 
 
 @pytest.mark.parametrize("r", [1.0, 1.4, 2.0, 4.0])
 def test_two_atoms_follow_the_morse_curve(leps_engine, r):
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, r, 0.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, r, 0.0]], units="bohr")
     x = np.exp(-BETA * (r - R0))
     assert leps_engine.energy(mol) == pytest.approx(D * (x * x - 2 * x), abs=1e-14)
 
 
 def test_morse_minimum_is_minus_d(leps_engine):
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [R0, 0.0, 0.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [R0, 0.0, 0.0]], units="bohr")
     assert leps_engine.energy(mol) == pytest.approx(-D, abs=1e-14)
     np.testing.assert_allclose(leps_engine.gradient(mol), 0.0, atol=1e-14)
 
@@ -31,7 +34,7 @@ def test_one_atom_has_zero_energy(leps_engine, h_atom):
 
 
 def test_far_atom_reduces_to_h2(leps_engine):
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]])
+    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]], units="bohr")
     assert leps_engine.energy(linear_h3(1.5, 40.0)) == pytest.approx(
         leps_engine.energy(h2), abs=1e-12
     )
@@ -39,7 +42,7 @@ def test_far_atom_reduces_to_h2(leps_engine):
 
 def test_two_atom_gradient_matches_morse_derivative(leps_engine):
     r = 1.4
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [r, 0.0, 0.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [r, 0.0, 0.0]], units="bohr")
     x = np.exp(-BETA * (r - R0))
     de_dr = -2.0 * BETA * D * x * (x - 1.0)
     np.testing.assert_allclose(
@@ -52,7 +55,10 @@ def test_equal_distances_give_finite_gradient(leps_engine, side):
     # Equilateral H3: all J are equal and the LEPS root has a cusp.
     h = side * np.sqrt(3.0) / 2.0
     mol = Molecule(
-        ["H"] * 3, [[0.0, 0.0, 0.0], [side, 0.0, 0.0], [side / 2, h, 0.0]], mult=2
+        ["H"] * 3,
+        [[0.0, 0.0, 0.0], [side, 0.0, 0.0], [side / 2, h, 0.0]],
+        mult=2,
+        units="bohr",
     )
     grad = leps_engine.gradient(mol)
     assert np.all(np.isfinite(grad))
@@ -61,7 +67,7 @@ def test_equal_distances_give_finite_gradient(leps_engine, side):
 
 def test_non_hydrogen_rejected(leps_engine):
     with pytest.raises(ValueError, match="only H"):
-        leps_engine.energy(Molecule(["He"], [[0.0, 0.0, 0.0]]))
+        leps_engine.energy(Molecule(["He"], [[0.0, 0.0, 0.0]], units="bohr"))
 
 
 def test_barrier_maximum_at_equal_distances(leps_engine):

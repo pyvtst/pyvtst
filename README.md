@@ -51,11 +51,11 @@ example needs the `pyscf`, `geometric` and `hdf5` extras.
 from pyvtst import Molecule, Reaction
 from pyvtst.engines import PySCFEngine
 
-h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], symmetry_number=2)
+h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]], symmetry_number=2)
 h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
 h3_guess = Molecule(
     ["H", "H", "H"],
-    [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]],  # bohr
+    [[-0.85, 0.0, 0.0], [0.0, 0.0, 0.0], [1.01, 0.04, 0.0]],  # ångström
     mult=2,
     symmetry_number=2,
 )
@@ -66,7 +66,7 @@ print(result.table())
 ```
 
 `theory` is `"tst"` or `"cvt"`; `tunneling` is `None`, `"wigner"`, `"eckart"`,
-`"zct"` or `"sct"`. Geometries are in bohr. The
+`"zct"` or `"sct"`. `Molecule` reads geometries in ångström. The
 [user guide](https://github.com/pyvtst/pyvtst/blob/main/docs/user/index.md) covers
 molecules, engines, caching, reaction paths, variational TST, tunneling,
 frequency scale factors and dual-level calculations.

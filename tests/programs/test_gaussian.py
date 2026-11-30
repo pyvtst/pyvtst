@@ -70,9 +70,11 @@ def test_keywords_must_be_a_string():
 # --- decks -------------------------------------------------------------------
 
 H3 = Molecule(
-    ["H", "H", "H"], [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]], mult=2
+    ["H", "H", "H"],
+    [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]],
+    mult=2,
 )
-H2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]])
+H2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], units="bohr")
 
 H3_ATOMS = (
     "0 2\n"
@@ -122,16 +124,39 @@ def test_deck_text(job, route_job, reference, prefix):
         "%NProcShared=4\n"
         "%Mem=2GB\n"
         "%Chk=job.chk\n"
-        f"#P {prefix}hf/3-21g {route_job} NoSymm Units=AU scf=tight\n"
+        f"#P {prefix}hf/3-21g {route_job} NoSymm Units=Ang scf=tight\n"
         "\n"
         "pyvtst force H3\n"
         "\n" + H3_ATOMS + "\n"
     )
 
 
+TILTED_BOHR = Molecule(
+    ["O", "H", "H"],
+    [[0.123456789, -0.2, 0.31], [1.7, 0.4, -0.9], [-1.3, 1.1, 0.75]],
+    units="bohr",
+)
+
+
+def atom_lines(text, n):
+    """The last ``n`` atom lines of a deck, as an (n, 3) array."""
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    rows = [r for r in rows if len(r) == 4 and r[0] in ("O", "H")][-n:]
+    return np.array([[float(v) for v in r[1:]] for r in rows])
+
+
+def test_deck_coordinates_are_angstrom():
+    text = deck(TILTED_BOHR, FORCE_JOB)
+    assert " Units=Ang " in text
+    assert "Units=AU" not in text
+    np.testing.assert_allclose(
+        atom_lines(text, 3), TILTED_BOHR.coords_angstrom, rtol=0, atol=1e-10
+    )
+
+
 def test_restricted_deck_and_no_keywords():
     text = deck(H2, FORCE_JOB, "restricted", keywords="", title="freq")
-    assert "#P Rhf/3-21g Force NoSymm Units=AU\n\npyvtst freq H2\n" in text
+    assert "#P Rhf/3-21g Force NoSymm Units=Ang\n\npyvtst freq H2\n" in text
 
 
 def test_restricted_open_shell_rejected():
@@ -166,7 +191,7 @@ def fchk_text(
         "Freq      RHF                                                 3-21G\n"
         f"{'Number of atoms':<40}   I     {mol.n_atoms:12d}\n"
         + header("Route", "C", 6)
-        + "#P hf/3-21g Freq=NoRaman NoSymm Units=AU                    \n"
+        + "#P hf/3-21g Freq=NoRaman NoSymm Units=Ang                    \n"
         + "pyvtst      \n"
         + header("Atomic numbers", "I", len(numbers))
         + "".join(f"{z:12d}" for z in numbers)

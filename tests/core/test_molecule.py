@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 
 import numpy as np
@@ -24,15 +25,15 @@ CH3_COORDS = np.array(
 )
 
 
-def water(**kwargs):
-    return Molecule(("O", "H", "H"), WATER_COORDS, **kwargs)
+def water(units="bohr", **kwargs):
+    return Molecule(("O", "H", "H"), WATER_COORDS, units=units, **kwargs)
 
 
 # Molecule fields and unit convention
 
 
 def test_explicit_construction():
-    mol = Molecule(("O", "H", "H"), WATER_COORDS, charge=0, mult=1)
+    mol = Molecule(("O", "H", "H"), WATER_COORDS, charge=0, mult=1, units="bohr")
     assert mol.symbols == ("O", "H", "H")
     assert mol.coords.shape == (3, 3)
     np.testing.assert_array_equal(mol.coords, WATER_COORDS)
@@ -44,15 +45,50 @@ def test_explicit_construction():
 
 
 def test_symbols_canonicalized():
-    mol = Molecule(["c", "CL", "h"], np.zeros((3, 3)) + np.arange(3)[:, None])
+    mol = Molecule(
+        ["c", "CL", "h"], np.zeros((3, 3)) + np.arange(3)[:, None], units="bohr"
+    )
     assert mol.symbols == ("C", "Cl", "H")
+
+
+def test_coordinates_default_to_angstrom():
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]])
+    np.testing.assert_allclose(mol.coords[1, 0], 0.74 / BOHR_TO_ANGSTROM, atol=1e-12)
+    np.testing.assert_allclose(mol.coords_angstrom[1, 0], 0.74, atol=1e-12)
+
+
+def test_charge_and_mult_stay_positional():
+    mol = Molecule(("H",), [[0.0, 0.0, 0.0]], 0, 2)
+    assert mol.mult == 2
+
+
+def test_units_angstrom_converts_to_bohr():
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]], units="angstrom")
+    np.testing.assert_allclose(mol.coords[1, 0], 0.74 / BOHR_TO_ANGSTROM, atol=1e-12)
+    np.testing.assert_allclose(mol.coords_angstrom[1, 0], 0.74, atol=1e-12)
+
+
+def test_units_bohr_stores_unchanged():
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], units="bohr")
+    assert mol.coords[1, 0] == 1.4
+
+
+def test_angstrom_and_bohr_input_agree():
+    angstrom = Molecule(("O", "H", "H"), WATER_COORDS, units="angstrom")
+    bohr = Molecule(("O", "H", "H"), WATER_COORDS / BOHR_TO_ANGSTROM, units="bohr")
+    np.testing.assert_allclose(angstrom.coords, bohr.coords, atol=1e-12)
+
+
+def test_unknown_units_rejected():
+    with pytest.raises(ValueError, match=r"units.*'nm'"):
+        Molecule(("O", "H", "H"), WATER_COORDS, units="nm")  # type: ignore[arg-type]
 
 
 # Default masses
 
 
 def test_default_masses_most_abundant_isotope():
-    mol = Molecule(("C", "H", "H", "H", "H"), CH4_COORDS)
+    mol = Molecule(("C", "H", "H", "H", "H"), CH4_COORDS, units="bohr")
     assert mol.masses.shape == (5,)
     assert mol.masses[0] == 12.0
     np.testing.assert_allclose(mol.masses[1:], 1.00782503, atol=1e-6)
@@ -60,7 +96,7 @@ def test_default_masses_most_abundant_isotope():
 
 def test_explicit_masses_isotopologue():
     masses = [12.0, 1.00782503, 1.00782503, 1.00782503, 2.01410178]
-    mol = Molecule(("C", "H", "H", "H", "H"), CH4_COORDS, masses=masses)
+    mol = Molecule(("C", "H", "H", "H", "H"), CH4_COORDS, masses=masses, units="bohr")
     assert mol.masses[4] == 2.01410178
     np.testing.assert_array_equal(mol.masses, masses)
 
@@ -87,7 +123,7 @@ def test_array_write_fails():
 def test_caller_array_decoupled():
     coords = WATER_COORDS.copy()
     masses = np.array([15.99491461957, 1.00782503223, 1.00782503223])
-    mol = Molecule(("O", "H", "H"), coords, masses=masses)
+    mol = Molecule(("O", "H", "H"), coords, masses=masses, units="bohr")
     coords[0, 0] = 99.0
     masses[0] = 99.0
     np.testing.assert_array_equal(mol.coords, WATER_COORDS)
@@ -110,17 +146,17 @@ def test_derived_properties_water():
 
 def test_empty_symbols_rejected():
     with pytest.raises(ValueError, match="symbols"):
-        Molecule((), np.zeros((0, 3)))
+        Molecule((), np.zeros((0, 3)), units="bohr")
 
 
 def test_unknown_element_rejected():
     with pytest.raises(ValueError, match="Xx"):
-        Molecule(("Xx",), np.zeros((1, 3)))
+        Molecule(("Xx",), np.zeros((1, 3)), units="bohr")
 
 
 def test_coordinate_shape_mismatch_rejected():
     with pytest.raises(ValueError, match="coords"):
-        Molecule(("O", "H", "H"), np.zeros((2, 3)))
+        Molecule(("O", "H", "H"), np.zeros((2, 3)), units="bohr")
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
@@ -128,7 +164,7 @@ def test_non_finite_coordinate_rejected(bad):
     coords = WATER_COORDS.copy()
     coords[1, 2] = bad
     with pytest.raises(ValueError, match="coords"):
-        Molecule(("O", "H", "H"), coords)
+        Molecule(("O", "H", "H"), coords, units="bohr")
 
 
 @pytest.mark.parametrize("masses", [[16.0, 1.0], [16.0, 1.0, 0.0], [16.0, -1.0, 1.0]])
@@ -149,24 +185,24 @@ def test_symmetry_number_below_one_rejected():
 
 def test_neutral_h_singlet_rejected():
     with pytest.raises(ValueError, match="multiplicity") as excinfo:
-        Molecule(("H",), np.zeros((1, 3)), mult=1)
+        Molecule(("H",), np.zeros((1, 3)), mult=1, units="bohr")
     assert "electron" in str(excinfo.value)
 
 
 def test_too_many_unpaired_rejected():
     with pytest.raises(ValueError, match="multiplicity"):
-        Molecule(("H",), np.zeros((1, 3)), mult=4)
+        Molecule(("H",), np.zeros((1, 3)), mult=4, units="bohr")
 
 
 def test_ch3_doublet_accepted():
-    mol = Molecule(("C", "H", "H", "H"), CH3_COORDS, mult=2)
+    mol = Molecule(("C", "H", "H", "H"), CH3_COORDS, mult=2, units="bohr")
     assert mol.mult == 2
 
 
 def test_charged_species_parity():
-    Molecule(("H",), np.zeros((1, 3)), charge=1, mult=1)  # bare proton
+    Molecule(("H",), np.zeros((1, 3)), charge=1, mult=1, units="bohr")  # bare proton
     with pytest.raises(ValueError, match="multiplicity"):
-        Molecule(("H",), np.zeros((1, 3)), charge=1, mult=2)
+        Molecule(("H",), np.zeros((1, 3)), charge=1, mult=2, units="bohr")
 
 
 # Value equality
@@ -179,7 +215,7 @@ def test_equal_molecules():
 def test_different_coordinates_not_equal():
     coords = WATER_COORDS.copy()
     coords[2, 1] += 1e-9
-    assert water() != Molecule(("O", "H", "H"), coords)
+    assert water() != Molecule(("O", "H", "H"), coords, units="bohr")
 
 
 def test_other_fields_affect_equality():
@@ -206,8 +242,42 @@ def test_replace_coordinates():
     np.testing.assert_array_equal(mol.coords, WATER_COORDS)
 
 
+def test_replace_other_field_keeps_coordinates_exactly():
+    mol = water(name="w", units="angstrom")
+    renamed = mol.replace(name="x")
+    assert renamed.name == "x"
+    np.testing.assert_array_equal(renamed.coords, mol.coords)
+
+
+def test_replace_stored_coordinates_round_trip():
+    mol = water(units="angstrom")
+    assert mol.replace(coords=mol.coords) == mol
+
+
+def test_replace_coordinates_in_angstrom():
+    mol = water(units="bohr")
+    moved = mol.replace(coords=WATER_COORDS, units="angstrom")
+    np.testing.assert_allclose(
+        moved.coords, WATER_COORDS / BOHR_TO_ANGSTROM, atol=1e-12
+    )
+
+
+def test_replace_units_without_coords_rejected():
+    with pytest.raises(ValueError, match="units"):
+        water(units="bohr").replace(units="angstrom")
+
+
+@pytest.mark.skipif(
+    not hasattr(copy, "replace"), reason="copy.replace needs Python 3.13"
+)
+def test_copy_replace_keeps_coordinates_exactly():
+    mol = water(units="angstrom")
+    renamed = copy.replace(mol, name="x")  # type: ignore[attr-defined]
+    np.testing.assert_array_equal(renamed.coords, mol.coords)
+
+
 def test_replace_symbols_resets_default_masses():
-    co = Molecule(["C", "O"], [[0.0, 0.0, 0.0], [0.0, 0.0, 2.13]])
+    co = Molecule(["C", "O"], [[0.0, 0.0, 0.0], [0.0, 0.0, 2.13]], units="bohr")
     no = co.replace(symbols=("N", "O"), mult=2)
     np.testing.assert_array_equal(no.masses, [element("N").mass, element("O").mass])
 
@@ -222,7 +292,7 @@ def test_replace_keeps_explicit_masses_when_symbols_unchanged():
 
 
 def test_replace_symbols_with_explicit_masses():
-    co = Molecule(["C", "O"], [[0.0, 0.0, 0.0], [0.0, 0.0, 2.13]])
+    co = Molecule(["C", "O"], [[0.0, 0.0, 0.0], [0.0, 0.0, 2.13]], units="bohr")
     c13o = co.replace(symbols=("C", "O"), masses=[13.00335484, 15.99491462])
     assert c13o.masses[0] == 13.00335484
 

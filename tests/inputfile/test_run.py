@@ -23,13 +23,16 @@ def with_rates(rates):
 
 def direct_reaction(engine):
     """The H3_INPUT reaction built with the Python API."""
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2")
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H")
+    h2 = Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2", units="bohr"
+    )
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H", units="bohr")
     ts = Molecule(
         ["H", "H", "H"],
         [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.0, 0.0]],
         mult=2,
         name="H3",
+        units="bohr",
     )
     return Reaction([h2, h], ts, engine, optimizer=ExactOptimizer())
 
@@ -200,8 +203,10 @@ def test_two_leps_engines_run_dual_level(write):
         rxn.ts,
         CountingLEPS(),
         products=(
-            Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2"),
-            Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H"),
+            Molecule(
+                ["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2", units="bohr"
+            ),
+            Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H", units="bohr"),
         ),
         optimizer=ExactOptimizer(),
         high_level=direct_high,

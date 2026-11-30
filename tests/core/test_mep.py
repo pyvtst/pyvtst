@@ -360,11 +360,12 @@ def d2():
         [[0.0, 0.0, 0.0], [R0, 0.0, 0.0]],
         masses=[D_MASS, D_MASS],
         name="D2",
+        units="bohr",
     )
 
 
 def h_atom():
-    return Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    return Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
 
 
 def test_asymmetric_isotopic_reaction_is_oriented():
@@ -384,9 +385,12 @@ def test_asymmetric_isotopic_reaction_is_oriented():
 def test_orientation_with_products_agrees():
     ts, v = isotopic_ts([D_MASS, D_MASS, H_MASS])
     dh = Molecule(
-        ["H", "H"], [[0.0, 0.0, 0.0], [R0, 0.0, 0.0]], masses=[D_MASS, H_MASS]
+        ["H", "H"],
+        [[0.0, 0.0, 0.0], [R0, 0.0, 0.0]],
+        masses=[D_MASS, H_MASS],
+        units="bohr",
     )
-    d_atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, masses=[D_MASS])
+    d_atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, masses=[D_MASS], units="bohr")
     assert orient(ts, v, [d2(), h_atom()], [d_atom, dh]) == orient(
         ts, v, [d2(), h_atom()]
     )
@@ -407,11 +411,14 @@ def test_symmetric_case_keeps_the_plus_branch_as_products():
     # H2 distance changes the same way on both sides.
     r = saddle_distance()
     ts = Molecule(
-        ["H", "H", "H"], [[-r, 0.0, 0.0], [r, 0.0, 0.0], [0.0, 0.0, 0.0]], mult=2
+        ["H", "H", "H"],
+        [[-r, 0.0, 0.0], [r, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        mult=2,
+        units="bohr",
     )
     engine = LEPSEngine()
     sp = StationaryPoint.from_hessian(ts, engine.energy(ts), engine.hessian(ts))
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [R0, 0.0, 0.0]])
+    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [R0, 0.0, 0.0]], units="bohr")
     v = transition_vector(sp)
     assert orient(ts, v, [h2, h_atom()]) == 1
     assert orient(ts, -v, [h2, h_atom()]) == 1

@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 import numpy.typing as npt
 
 from pyvtst.core.molecule import Molecule
-from pyvtst.core.units import BOHR_TO_ANGSTROM
 
 if TYPE_CHECKING:
     import ase
@@ -49,7 +48,8 @@ def from_ase(
         name = info.get("name", "")
     return Molecule(
         symbols=atoms.get_chemical_symbols(),
-        coords=atoms.get_positions() / BOHR_TO_ANGSTROM,
+        coords=atoms.get_positions(),
+        units="angstrom",
         charge=charge,
         mult=mult,
         masses=masses,

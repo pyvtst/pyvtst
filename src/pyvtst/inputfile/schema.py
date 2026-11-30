@@ -23,7 +23,6 @@ from pyvtst.core.internals import Internal, validate_internals
 from pyvtst.core.mep import COORDINATES, METHODS
 from pyvtst.core.molecule import Molecule
 from pyvtst.core.stationary import check_freq_scale
-from pyvtst.core.units import ANGSTROM_TO_BOHR
 from pyvtst.inputfile.registry import (
     DEFAULT_REGISTRY,
     AdapterEntry,
@@ -633,11 +632,11 @@ def _molecule(
         symbols, coords = parsed
         if not _mass_count(ctx, masses, len(symbols), path):
             return None
-        factor = ANGSTROM_TO_BOHR if values["units"] == "angstrom" else 1.0
         try:
             return Molecule(
                 symbols,
-                [[c * factor for c in row] for row in coords],
+                coords,
+                units=values["units"],
                 masses=masses,
                 name=name or default_name or path,
                 **common,

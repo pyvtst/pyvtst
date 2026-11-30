@@ -17,13 +17,16 @@ pytestmark = pytest.mark.slow
 
 @pytest.fixture(scope="module")
 def rxn():
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], symmetry_number=2)
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    h2 = Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], symmetry_number=2, units="bohr"
+    )
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     guess = Molecule(
         ["H", "H", "H"],
         [[-1.7, 0.0, 0.0], [0.0, 0.0, 0.0], [1.8, 0.05, 0.0]],
         mult=2,
         symmetry_number=2,
+        units="bohr",
     )
     # HF on a doublet is unrestricted: UHF/6-31G.
     return Reaction([h2, h], guess, PySCFEngine("HF", "6-31G"))

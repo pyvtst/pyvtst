@@ -17,7 +17,7 @@ from pyvtst.engines import PySCFEngine
 
 water = Molecule(
     ["O", "H", "H"],
-    [[0.0, 0.0, 0.22], [0.0, 1.43, -0.89], [0.0, -1.43, -0.89]],  # bohr
+    [[0.0, 0.0, 0.12], [0.0, 0.76, -0.47], [0.0, -0.76, -0.47]],  # ångström
 )
 engine = PySCFEngine("B3LYP", "def2-SVP")
 
@@ -31,7 +31,7 @@ The molecule's charge and multiplicity are used as given. Singlets get a
 restricted reference and everything else an unrestricted one:
 
 ```python
-hydroxyl = Molecule(["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.83]], mult=2)
+hydroxyl = Molecule(["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 0.97]], mult=2)
 PySCFEngine("MP2", "cc-pVDZ").energy(hydroxyl)  # UHF-based MP2
 ```
 
@@ -132,8 +132,8 @@ Each call runs one Gaussian job: an `SP` job for `energy` and
 `"gradient"`, and a `Freq` job for `hessian` and `"hessian"`. The engine keeps
 no results itself; `Reaction` and `CachedEngine` store every result a job
 gives, so after a `Freq` job the energy and gradient at that geometry cost
-nothing, and a path point is one `Freq` job. Jobs use `NoSymm` and coordinates in bohr, so results are
-in the molecule's own orientation.
+nothing, and a path point is one `Freq` job. Jobs use `NoSymm` and coordinates in ångström
+(`Units=Ang`), so results are in the molecule's own orientation.
 
 A job that ends without normal termination, a failed `formchk`, a missing
 result or a timeout raises `pyvtst.ports.EngineError`, with the end of the

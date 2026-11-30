@@ -97,7 +97,7 @@ def tilted_h3() -> Any:
 
     base = np.array([[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]])
     coords = Rotation.from_euler("xyz", [0.3, -0.7, 1.1]).apply(base) + 0.25
-    return Molecule(["H"] * 3, coords, mult=2, name="H3")
+    return Molecule(["H"] * 3, coords, mult=2, name="H3", units="bohr")
 
 
 # --- fake g16 ----------------------------------------------------------------
@@ -132,7 +132,7 @@ def g16_main(argv: list[str], calls: str) -> int:
     route, charge, mult, symbols, coords = _parse_deck(deck)
     chk_name = re.search(r"%Chk=(\S+)", deck, re.IGNORECASE)
     assert chk_name is not None
-    assert "units=au" in route.lower()
+    assert "units=ang" in route.lower()
     assert "nosymm" in route.lower()
     log = [" Entering Gaussian System, Link 0=g16\n", f" {route}\n"]
 
@@ -149,7 +149,7 @@ def g16_main(argv: list[str], calls: str) -> int:
     from tests.fakes.leps import LEPSEngine  # noqa: PLC0415
 
     engine = LEPSEngine()
-    mol = Molecule(symbols, coords, charge=charge, mult=mult)
+    mol = Molecule(symbols, coords, charge=charge, mult=mult, units="angstrom")
     job = route.lower()
     status = 0
     hessian = None
