@@ -20,12 +20,16 @@ from tests.core.hessians import (
 
 
 def h2():
-    return Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]], name="H2")
+    return Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]], name="H2", units="bohr"
+    )
 
 
 def bent():
     return Molecule(
-        ["O", "H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0], [-0.45, 1.75, 0.0]]
+        ["O", "H", "H"],
+        [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0], [-0.45, 1.75, 0.0]],
+        units="bohr",
     )
 
 
@@ -147,7 +151,7 @@ def test_zpe_excludes_the_imaginary_mode():
 
 
 def test_single_atom_has_zero_zpe():
-    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     sp = StationaryPoint.from_hessian(atom, -0.5, np.zeros((3, 3)))
     assert sp.frequencies.shape == (0,)
     assert sp.zpe == 0.0

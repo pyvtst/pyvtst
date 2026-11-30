@@ -119,6 +119,7 @@ def ch4():
     return Molecule(
         ["C", "H", "H", "H", "H"],
         [[0.0, 0.0, 0.0], [c, c, c], [-c, -c, c], [-c, c, -c], [c, -c, -c]],
+        units="bohr",
     )
 
 
@@ -550,8 +551,10 @@ PRE_PATH_RUNS = 5
 def mep_reaction(engine, store=None, masses=(None, None, None), freq_scale=1.0):
     """H2 + H on LEPS with exact stationary points; masses per role."""
     h2_masses, h_masses, ts_masses = masses
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], masses=h2_masses)
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, masses=h_masses)
+    h2 = Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], masses=h2_masses, units="bohr"
+    )
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, masses=h_masses, units="bohr")
     ts = collinear_h3(1.6, 1.9, masses=ts_masses)
     return Reaction(
         [h2, h],

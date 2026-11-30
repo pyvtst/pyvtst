@@ -111,7 +111,7 @@ def test_missing_compute_fails_protocol():
 
 def test_subclass_inherits_wrappers_over_compute():
     engine = Harmonic()
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]], units="bohr")
     assert isinstance(engine, Engine)
     assert engine.energy(mol) == 1.0
     np.testing.assert_array_equal(engine.gradient(mol), 2 * mol.coords)
@@ -121,7 +121,7 @@ def test_subclass_inherits_wrappers_over_compute():
 
 def test_energy_request_asks_for_no_gradient():
     engine = Harmonic()
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]], units="bohr")
     engine.energy(mol)
     assert engine.runs == ["energy"]
 
@@ -131,14 +131,14 @@ def test_energy_request_asks_for_no_gradient():
     [((), "gradient", "no gradient"), (("gradient",), "hessian", "no hessian")],
 )
 def test_missing_part(parts, call, needle):
-    mol = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    mol = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     with pytest.raises(ValueError, match=needle):
         getattr(Harmonic(parts=parts), call)(mol)
 
 
 def test_more_than_asked_is_accepted():
     engine = Harmonic(parts=("gradient", "hessian"))
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]], units="bohr")
     assert engine.energy(mol) == 1.0
     result = engine.compute(mol, derivatives="energy")
     assert result.gradient is not None
@@ -176,7 +176,7 @@ def test_stub_optimizer_satisfies_protocol():
 
 
 def test_optimization_result_is_immutable():
-    mol = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    mol = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     result = OptimizationResult(mol, -0.5, 3)
     with pytest.raises(dataclasses.FrozenInstanceError):
         result.energy = 0.0  # type: ignore[misc]
@@ -188,7 +188,7 @@ def test_errors_are_runtime_errors():
 
 
 def test_convergence_error_carries_last_molecule():
-    mol = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    mol = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     err = ConvergenceError("no luck", mol)
     assert err.last_molecule is mol
     assert str(err) == "no luck"

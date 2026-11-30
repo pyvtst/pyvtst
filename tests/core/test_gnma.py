@@ -299,7 +299,10 @@ def _unit_direction(engine, mol):
 def test_path_curvature_matches_finite_difference_of_the_direction():
     engine = LEPSEngine()
     mol = Molecule(
-        ["H", "H", "H"], [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.3, 0.0]], mult=2
+        ["H", "H", "H"],
+        [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.3, 0.0]],
+        mult=2,
+        units="bohr",
     )
     gradient = engine.gradient(mol)
     hessian = engine.hessian(mol)

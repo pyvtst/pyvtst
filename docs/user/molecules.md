@@ -1,7 +1,8 @@
 # Molecules
 
-pyvtst stores geometries in bohr and masses in amu (most abundant isotope by
-default).
+`Molecule` reads coordinates in ångström. Add `units="bohr"` to give bohr. pyvtst
+stores geometries in bohr and masses in amu (most abundant isotope by default),
+and all its internal calculations use atomic units.
 
 ```python
 from pyvtst import Molecule
@@ -13,7 +14,10 @@ h_atom = read_xyz("h.xyz", mult=2)
 write_xyz(water, "water_out.xyz")
 atoms = to_ase(water)  # and from_ase(atoms)
 
-h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]])  # bohr
+h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]])  # ångström
+h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]], units="bohr")
+h2.coords  # bohr
+h2.coords_angstrom  # ångström
 ```
 
 Unit conversion factors live in `pyvtst.units`, derived from the CODATA
@@ -22,6 +26,23 @@ values shipped with SciPy:
 ```python
 from pyvtst.units import BOHR_TO_ANGSTROM, HARTREE_TO_KCAL_PER_MOL
 ```
+
+## Units and `replace`
+
+`Molecule.replace` makes a copy with some fields changed. It works on the
+stored values, so `coords` given to `replace` are in bohr, the same unit as
+`Molecule.coords`. Add `units="angstrom"` to give ångström:
+
+```python
+moved = h2.replace(coords=h2.coords * 1.01)  # bohr
+moved = h2.replace(coords=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.75]], units="angstrom")
+```
+
+Use `Molecule.replace`, not `dataclasses.replace`.
+
+**Changed in this release:** earlier versions of `Molecule(...)` read
+coordinates in bohr. Add `units="bohr"` to scripts that give bohr, or change
+their coordinates to ångström.
 
 ## Charge and multiplicity
 
@@ -36,7 +57,7 @@ Masses default to the most abundant isotope of each element. Pass `masses=`
 (amu, one per atom) for isotopic substitution, for example D₂:
 
 ```python
-d2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]], masses=[2.014, 2.014])
+d2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]], masses=[2.014, 2.014])
 ```
 
 ## Symmetry numbers

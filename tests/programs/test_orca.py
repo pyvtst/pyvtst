@@ -180,6 +180,7 @@ def test_good_run_settings():
 H2O = Molecule(
     ["O", "H", "H"],
     [[0.1, -0.05, 0.08], [1.65, 0.35, -0.2], [-0.6, 1.55, 0.4]],
+    units="bohr",
 )
 
 
@@ -275,13 +276,13 @@ def test_engrad_rotated_geometry_is_rejected():
 
 
 def test_engrad_other_atoms_are_rejected():
-    other = Molecule(["N", "H", "H"], H2O.coords, mult=2)
+    other = Molecule(["N", "H", "H"], H2O.coords, mult=2, units="bohr")
     with pytest.raises(ValueError, match="atomic numbers"):
         engrad_results(parse_engrad(engrad_text(other)), H2O)
 
 
 def test_engrad_rounding_of_input_is_within_tolerance():
-    mol = Molecule(["O", "H", "H"], H2O.coords + 4e-8)
+    mol = Molecule(["O", "H", "H"], H2O.coords + 4e-8, units="bohr")
     engrad_results(parse_engrad(engrad_text(mol, coords=H2O.coords)), mol)
 
 
@@ -311,7 +312,9 @@ def test_hess_round_trip_with_centre_of_mass_shift():
 
 def test_hess_with_two_column_blocks():
     n = 12
-    mol = Molecule(["C", "N", "H", "H"], np.arange(12.0).reshape(4, 3) * 0.7, mult=2)
+    mol = Molecule(
+        ["C", "N", "H", "H"], np.arange(12.0).reshape(4, 3) * 0.7, mult=2, units="bohr"
+    )
     hessian = random_hessian(n, seed=9)
     parsed = parse_hess(hess_text(hessian, mol.symbols, mol.coords))
     np.testing.assert_allclose(hess_result(parsed, mol), hessian, atol=1e-9)
@@ -554,12 +557,12 @@ def test_cycles_are_read_from_the_log():
 
 # --- decks -------------------------------------------------------------------
 
-H2 = Molecule(["H", "H"], [[0.0, 0.0, -0.7], [0.0, 0.0, 0.7]])
-OH = Molecule(["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.8]], mult=2)
+H2 = Molecule(["H", "H"], [[0.0, 0.0, -0.37], [0.0, 0.0, 0.37]])
+OH = Molecule(["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.8]], mult=2, units="bohr")
 ATOMS_H2 = (
     "* xyz 0 1\n"
-    "  H 0.000000000000 0.000000000000 -0.700000000000\n"
-    "  H 0.000000000000 0.000000000000 0.700000000000\n"
+    "  H 0.000000000000 0.000000000000 -0.370000000000\n"
+    "  H 0.000000000000 0.000000000000 0.370000000000\n"
     "*\n"
 )
 
@@ -598,16 +601,39 @@ def optimizer(mol=H2, **changes):
     return orca.opt_deck(mol, **options)
 
 
+TILTED_BOHR = Molecule(
+    ["O", "H", "H"],
+    [[0.123456789, -0.2, 0.31], [1.7, 0.4, -0.9], [-1.3, 1.1, 0.75]],
+    units="bohr",
+)
+
+
+def atom_lines(text, n):
+    """The last ``n`` atom lines of a deck, as an (n, 3) array."""
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    rows = [r for r in rows if len(r) == 4 and r[0] in ("O", "H")][-n:]
+    return np.array([[float(v) for v in r[1:]] for r in rows])
+
+
+def test_deck_coordinates_are_angstrom():
+    text = engine(TILTED_BOHR)
+    assert text.splitlines()[1].split()[-1] == "Angs"
+    assert "Bohrs" not in text
+    np.testing.assert_allclose(
+        atom_lines(text, 3), TILTED_BOHR.coords_angstrom, rtol=0, atol=1e-10
+    )
+
+
 def test_energy_gradient_deck_is_serial_by_default():
     assert engine() == (
-        "# pyvtst engrad H2\n! hf 3-21g EnGrad Bohrs\n%maxcore 2000\n\n" + ATOMS_H2
+        "# pyvtst engrad H2\n! hf 3-21g EnGrad Angs\n%maxcore 2000\n\n" + ATOMS_H2
     )
 
 
 def test_analytic_hessian_deck():
     assert engine(hessian=True, nprocs=4, maxcore=3000) == (
         "# pyvtst freq H2\n"
-        "! hf 3-21g EnGrad Freq Bohrs\n"
+        "! hf 3-21g EnGrad Freq Angs\n"
         "%pal nprocs 4 end\n"
         "%maxcore 3000\n"
         "%freq\n  TransInvar true\nend\n"
@@ -631,19 +657,19 @@ def single_point(mol=H2, **changes):
 
 def test_single_point_deck():
     assert single_point() == (
-        "# pyvtst sp H2\n! hf 3-21g SP TightSCF Bohrs\n%maxcore 2000\n\n" + ATOMS_H2
+        "# pyvtst sp H2\n! hf 3-21g SP TightSCF Angs\n%maxcore 2000\n\n" + ATOMS_H2
     )
 
 
 @pytest.mark.parametrize("scf", ["VeryTightSCF", "normalscf", "ScfConv9"])
 def test_single_point_keeps_the_users_scf_convergence(scf):
     line = single_point(keywords=f"d3bj {scf}").splitlines()[1]
-    assert line == f"! hf 3-21g d3bj {scf} SP Bohrs"
+    assert line == f"! hf 3-21g d3bj {scf} SP Angs"
 
 
 def test_single_point_deck_has_no_gradient_or_hessian():
     deck = single_point(method="ccsd(t)", basis="cc-pvdz", reference="unrestricted")
-    assert deck.splitlines()[1] == "! UHF ccsd(t) cc-pvdz SP TightSCF Bohrs"
+    assert deck.splitlines()[1] == "! UHF ccsd(t) cc-pvdz SP TightSCF Angs"
     assert "EnGrad" not in deck
     assert "Freq" not in deck
 
@@ -671,7 +697,7 @@ def test_bad_final_energy(log, needle):
 
 
 def test_numerical_hessian_deck():
-    assert "! hf 3-21g EnGrad NumFreq Bohrs\n" in engine(hessian=True, numerical=True)
+    assert "! hf 3-21g EnGrad NumFreq Angs\n" in engine(hessian=True, numerical=True)
 
 
 def test_numerical_flag_alone_does_not_ask_for_a_hessian():
@@ -687,25 +713,25 @@ def test_keywords_and_blocks_follow_the_method():
         hessian=True,
     )
     assert (
-        deck.splitlines()[1] == "! b3lyp def2-svp d3bj rijcosx def2/j EnGrad Freq Bohrs"
+        deck.splitlines()[1] == "! b3lyp def2-svp d3bj rijcosx def2/j EnGrad Freq Angs"
     )
     assert "%freq\n  TransInvar true\nend\n%scf\nMaxIter 300\nend\n\n* xyz" in deck
 
 
 def test_composite_method_has_no_basis():
     assert engine(method="r2scan-3c", basis=orca.NO_BASIS).splitlines()[1] == (
-        "! r2scan-3c EnGrad Bohrs"
+        "! r2scan-3c EnGrad Angs"
     )
 
 
 @pytest.mark.parametrize(
     ("reference", "mol", "line"),
     [
-        ("auto", H2, "! hf 3-21g EnGrad Bohrs"),
-        ("auto", OH, "! hf 3-21g EnGrad Bohrs"),
-        ("unrestricted", H2, "! UHF hf 3-21g EnGrad Bohrs"),
-        ("unrestricted", OH, "! UHF hf 3-21g EnGrad Bohrs"),
-        ("restricted", H2, "! RHF hf 3-21g EnGrad Bohrs"),
+        ("auto", H2, "! hf 3-21g EnGrad Angs"),
+        ("auto", OH, "! hf 3-21g EnGrad Angs"),
+        ("unrestricted", H2, "! UHF hf 3-21g EnGrad Angs"),
+        ("unrestricted", OH, "! UHF hf 3-21g EnGrad Angs"),
+        ("restricted", H2, "! RHF hf 3-21g EnGrad Angs"),
     ],
 )
 def test_reference_keyword(reference, mol, line):
@@ -719,7 +745,7 @@ def test_restricted_open_shell_is_rejected():
 
 def test_charge_and_multiplicity_are_written():
     assert "* xyz 0 2\n" in engine(OH)
-    cation = Molecule(["H", "H"], H2.coords, charge=1, mult=2)
+    cation = Molecule(["H", "H"], H2.coords, charge=1, mult=2, units="bohr")
     assert "* xyz 1 2\n" in engine(cation)
 
 
@@ -730,7 +756,7 @@ def test_charge_and_multiplicity_are_written():
 def test_minimum_deck(convergence, keyword):
     assert optimizer(convergence=convergence, max_cycles=50, nprocs=2) == (
         "# pyvtst opt H2\n"
-        f"! hf 3-21g {keyword} Bohrs\n"
+        f"! hf 3-21g {keyword} Angs\n"
         "%pal nprocs 2 end\n"
         "%maxcore 2000\n"
         "%geom\n  MaxIter 50\nend\n"
@@ -749,7 +775,7 @@ def test_minimum_deck(convergence, keyword):
 def test_saddle_deck(convergence, job):
     assert optimizer(saddle=True, convergence=convergence) == (
         "# pyvtst ts H2\n"
-        f"! hf 3-21g {job} Bohrs\n"
+        f"! hf 3-21g {job} Angs\n"
         "%maxcore 2000\n"
         "%geom\n  MaxIter 100\n  Calc_Hess true\nend\n"
         "\n" + ATOMS_H2
@@ -773,5 +799,5 @@ def test_optimizer_deck_keeps_user_settings():
         keywords="d3bj",
         blocks="%scf\nMaxIter 300\nend",
     )
-    assert deck.splitlines()[1] == "! UHF hf 3-21g d3bj TightOpt Bohrs"
+    assert deck.splitlines()[1] == "! UHF hf 3-21g d3bj TightOpt Angs"
     assert "%geom\n  MaxIter 100\nend\n%scf\nMaxIter 300\nend\n\n* xyz 0 2" in deck

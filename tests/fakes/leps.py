@@ -153,7 +153,9 @@ class LEPSEngine(Engine):
 def collinear_h3(r1: float, r2: float, masses: npt.ArrayLike | None = None) -> Molecule:
     """Collinear H-H-H along x with distances r1 (atoms 0-1) and r2 (1-2), bohr."""
     coords = [[-r1, 0.0, 0.0], [0.0, 0.0, 0.0], [r2, 0.0, 0.0]]
-    return Molecule(["H", "H", "H"], coords, mult=2, masses=masses, name="H3")
+    return Molecule(
+        ["H", "H", "H"], coords, mult=2, masses=masses, name="H3", units="bohr"
+    )
 
 
 def saddle_distance() -> float:

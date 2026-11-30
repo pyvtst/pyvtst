@@ -26,7 +26,9 @@ def optimizer(fake_orca):
 
 
 def h2(r=1.8):
-    return Molecule(["H", "H"], [[0.0, 0.0, 0.0], [r, 0.0, 0.0]], name="H2")
+    return Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [r, 0.0, 0.0]], name="H2", units="bohr"
+    )
 
 
 # --- construction and key ----------------------------------------------------
@@ -124,7 +126,7 @@ def test_other_engines_rejected(optimizer, fake_orca, fake_gaussian):
 def test_cached_orca_engine_accepted(optimizer, engine, fake_orca):
     cached = CachedEngine(engine, MemoryStore())
     optimizer.minimize(h2(), cached)
-    assert fake_orca.keyword_lines() == ["! hf 3-21g TightOpt Bohrs"]
+    assert fake_orca.keyword_lines() == ["! hf 3-21g TightOpt Angs"]
 
 
 def test_deck_follows_the_level(fake_orca):
@@ -140,7 +142,7 @@ def test_deck_follows_the_level(fake_orca):
         collinear_h3(1.6, 1.9), engine
     )
     (deck,) = fake_orca.decks()
-    assert "! UHF b3lyp def2-svp d3bj OptTS VeryTightOpt Bohrs\n" in deck
+    assert "! UHF b3lyp def2-svp d3bj OptTS VeryTightOpt Angs\n" in deck
     assert "%pal nprocs 4 end\n%maxcore 2000\n" in deck
     assert (
         "%geom\n  MaxIter 30\n  Calc_Hess true\n  NumHess true\nend\n"
@@ -150,7 +152,7 @@ def test_deck_follows_the_level(fake_orca):
 
 def test_composite_method_without_a_basis(fake_orca):
     OrcaOptimizer().minimize(h2(), OrcaEngine("r2SCAN-3c"))
-    assert fake_orca.keyword_lines() == ["! r2scan-3c TightOpt Bohrs"]
+    assert fake_orca.keyword_lines() == ["! r2scan-3c TightOpt Angs"]
 
 
 def test_restricted_open_shell_rejected(fake_orca):
@@ -161,7 +163,7 @@ def test_restricted_open_shell_rejected(fake_orca):
 
 
 def test_reaction_optimizes_with_orca(engine, optimizer, fake_orca):
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     rxn = Reaction([h2(), h], collinear_h3(1.6, 1.9), engine, optimizer=optimizer)
     points = rxn.optimize()
     r = saddle_distance()
@@ -182,6 +184,7 @@ def test_identity_fields_preserved(optimizer, engine):
         masses=[1.0, 2.0, 3.0],
         symmetry_number=3,
         name="H3 guess",
+        units="bohr",
     )
     mol = optimizer.saddle(guess, engine).molecule
     assert mol.mult == 2

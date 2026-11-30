@@ -68,7 +68,7 @@ def test_calls_are_recorded(settings, fake_gaussian):
 
 
 def test_opt_minimum(settings):
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]])
+    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], units="bohr")
     result = run(
         settings, h2, opt_job(saddle=False, max_cycles=50, convergence="tight")
     )
@@ -82,7 +82,10 @@ def test_opt_minimum(settings):
 
 def test_opt_saddle(settings):
     guess = Molecule(
-        ["H"] * 3, [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]], mult=2
+        ["H"] * 3,
+        [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]],
+        mult=2,
+        units="bohr",
     )
     job = opt_job(saddle=True, max_cycles=50, convergence="tight")
     result = run(settings, guess, job)

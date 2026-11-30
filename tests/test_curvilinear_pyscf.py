@@ -21,13 +21,16 @@ def planar(points_angstrom):
 
 @pytest.fixture(scope="module")
 def rxn():
-    oh = Molecule(["O", "H"], planar([(0.0, 0.0), (0.97, 0.0)]), mult=2)
-    h2 = Molecule(["H", "H"], planar([(0.0, 0.0), (0.74, 0.0)]), symmetry_number=2)
+    oh = Molecule(["O", "H"], planar([(0.0, 0.0), (0.97, 0.0)]), mult=2, units="bohr")
+    h2 = Molecule(
+        ["H", "H"], planar([(0.0, 0.0), (0.74, 0.0)]), symmetry_number=2, units="bohr"
+    )
     # O, H_a, then the abstracted H_b and the leaving H_c: O-H_b-H_c is bent.
     guess = Molecule(
         ["O", "H", "H", "H"],
         planar([(0.0, 0.0), (-0.12, 0.96), (1.32, 0.0), (2.13, -0.18)]),
         mult=2,
+        units="bohr",
     )
     return Reaction([oh, h2], guess, PySCFEngine("HF", "6-31G(d)"))
 

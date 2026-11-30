@@ -271,13 +271,16 @@ def test_forward_reverse_cvt_ratio():
     products = [
         StationaryPoint.from_frequencies(
             Molecule(
-                ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.45]], symmetry_number=2
+                ["H", "H"],
+                [[0.0, 0.0, 0.0], [0.0, 0.0, 1.45]],
+                symmetry_number=2,
+                units="bohr",
             ),
             -1.18,
             [4300.0],
         ),
         StationaryPoint.from_frequencies(
-            Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2), -0.49, []
+            Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr"), -0.49, []
         ),
     ]
     forward = cvt_rate(reactants(), path, T_GRID)

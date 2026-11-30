@@ -89,8 +89,8 @@ def test_calls_are_recorded(settings, fake_orca):
     engine_run(settings, tilted_h3(), hessian=True)
     assert fake_orca.count == 2
     assert fake_orca.keyword_lines() == [
-        "! hf 3-21g EnGrad Bohrs",
-        "! hf 3-21g EnGrad Freq Bohrs",
+        "! hf 3-21g EnGrad Angs",
+        "! hf 3-21g EnGrad Freq Angs",
     ]
     fake_orca.reset()
     assert fake_orca.count == 0
@@ -98,7 +98,7 @@ def test_calls_are_recorded(settings, fake_orca):
 
 
 def test_minimum_is_found(settings):
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], units="bohr")
     result = opt_run(settings, mol, saddle=False)
     assert result.failure is None
     assert "THE OPTIMIZATION HAS CONVERGED" in result.log
@@ -147,7 +147,7 @@ def test_no_analytic_hessian(settings, monkeypatch):
 
 def test_maxiter_leaves_a_further_step_in_engrad(settings, monkeypatch):
     monkeypatch.setenv("FAKE_ORCA_MODE", "maxiter")
-    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]])
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], units="bohr")
     result = opt_run(settings, mol, saddle=False, max_cycles=3)
     assert result.failure is None
     assert "did not converge but reached the maximum number of" in result.log

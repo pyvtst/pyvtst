@@ -28,6 +28,7 @@ def bent(sigma=1, name=""):
         [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0], [-0.45, 1.75, 0.0]],
         symmetry_number=sigma,
         name=name,
+        units="bohr",
     )
 
 
@@ -52,13 +53,17 @@ def unimolecular_pair(ts_sigma=1, ts_shift=0.0):
 
 def h_atom(name="H"):
     return StationaryPoint.from_frequencies(
-        Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name=name), -0.5, []
+        Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name=name, units="bohr"), -0.5, []
     )
 
 
 def h2(name="H2"):
     mol = Molecule(
-        ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]], symmetry_number=2, name=name
+        ["H", "H"],
+        [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]],
+        symmetry_number=2,
+        name=name,
+        units="bohr",
     )
     return StationaryPoint.from_frequencies(mol, -1.17, [4400.0])
 
@@ -70,6 +75,7 @@ def h3_ts(energy=-1.16):
         mult=2,
         symmetry_number=2,
         name="H3",
+        units="bohr",
     )
     return StationaryPoint.from_frequencies(
         mol, energy, [-1500.0, 900.0, 900.0, 2000.0]
@@ -213,18 +219,30 @@ def test_no_warning_for_a_positive_barrier():
 def _species():
     """Synthetic A + B ⇌ C + D with distinct masses, shapes and spins."""
     a = StationaryPoint.from_frequencies(
-        Molecule(["O"], [[0.0, 0.0, 0.0]], mult=3, name="A"), -75.0, []
+        Molecule(["O"], [[0.0, 0.0, 0.0]], mult=3, name="A", units="bohr"), -75.0, []
     )
     b = StationaryPoint.from_frequencies(
         bent(sigma=2, name="B"), -76.3, [1600.0, 3700.0, 3800.0]
     )
     c = StationaryPoint.from_frequencies(
-        Molecule(["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.83]], mult=2, name="C"),
+        Molecule(
+            ["O", "H"],
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 1.83]],
+            mult=2,
+            name="C",
+            units="bohr",
+        ),
         -75.7,
         [3700.0],
     )
     d = StationaryPoint.from_frequencies(
-        Molecule(["O", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.85]], mult=2, name="D"),
+        Molecule(
+            ["O", "H"],
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 1.85]],
+            mult=2,
+            name="D",
+            units="bohr",
+        ),
         -75.6,
         [3600.0],
     )
@@ -234,6 +252,7 @@ def _species():
             [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0], [4.2, 0.3, 0.0], [5.0, 1.9, 0.5]],
             mult=3,
             name="TS",
+            units="bohr",
         ),
         -151.27,
         [-1700.0, 300.0, 600.0, 900.0, 3500.0, 3650.0],
@@ -283,7 +302,10 @@ def test_forward_reverse_ratio_with_eckart():
 def test_scaling_matches_hand_scaled_frequencies():
     f = 1.078
     h2_mol = Molecule(
-        ["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]], symmetry_number=2
+        ["H", "H"],
+        [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]],
+        symmetry_number=2,
+        units="bohr",
     )
     h2_hessian = spring_hessian(h2_mol.coords, [(0, 1)], [0.37])
     ts_mol = linear_triatomic().replace(symmetry_number=2)

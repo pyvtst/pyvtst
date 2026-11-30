@@ -10,7 +10,9 @@ from pyvtst.io import from_ase, from_smiles, read_xyz, to_ase, write_xyz
 @pytest.fixture
 def water():
     return Molecule(
-        ("O", "H", "H"), [[0.0, 0.0, 0.22], [0.0, 1.43, -0.89], [0.0, -1.43, -0.89]]
+        ("O", "H", "H"),
+        [[0.0, 0.0, 0.22], [0.0, 1.43, -0.89], [0.0, -1.43, -0.89]],
+        units="bohr",
     )
 
 

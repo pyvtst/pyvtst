@@ -28,7 +28,7 @@ ENGINE_ID = "pyvtst.engines.pyscf.PySCFEngine"
 
 
 def water(**changes):
-    return Molecule(("O", "H", "H"), WATER_COORDS).replace(**changes)
+    return Molecule(("O", "H", "H"), WATER_COORDS, units="bohr").replace(**changes)
 
 
 def shifted(mol, delta, atom=1, axis=1):
@@ -52,7 +52,7 @@ KEY_SCRIPT = f"""
 from pyvtst import Molecule
 from pyvtst.core.keys import cache_key
 from pyvtst.core.level import LevelOfTheory
-mol = Molecule(("O", "H", "H"), {WATER_COORDS!r})
+mol = Molecule(("O", "H", "H"), {WATER_COORDS!r}, units="bohr")
 level = LevelOfTheory("b3lyp", "def2-svp", (("grid_level", 3),))
 print(cache_key("hessian", mol, level, include_masses=False, engine={ENGINE_ID!r}))
 """
@@ -99,7 +99,7 @@ def test_charge_mult_and_symbols_matter(changes):
 def test_masses_matter_by_default():
     coords = [[0.0, 0.0, 0.0], [1.2, 1.2, 1.2], [-1.2, -1.2, 1.2], [-1.2, 1.2, -1.2]]
     coords.append([1.2, -1.2, -1.2])
-    ch4 = Molecule(("C", "H", "H", "H", "H"), coords)
+    ch4 = Molecule(("C", "H", "H", "H", "H"), coords, units="bohr")
     masses = ch4.masses.copy()
     masses[1] = 2.01410177812
     ch3d = ch4.replace(masses=masses)

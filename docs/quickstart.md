@@ -10,18 +10,19 @@ pip install "pyvtst[pyscf,geometric,hdf5,plot]"
 
 ## Molecules
 
-A `Molecule` holds elements and coordinates in bohr. Set `mult` for open-shell
+A `Molecule` holds elements and coordinates. Give the coordinates in ångström,
+or add `units="bohr"` for bohr. Set `mult` for open-shell
 species and `symmetry_number` for the rotational symmetry number, which also
 gives the reaction-path degeneracy:
 
 ```python
 from pyvtst import Molecule
 
-h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.4, 0.0, 0.0]], symmetry_number=2)
+h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]], symmetry_number=2)
 h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
 h3_guess = Molecule(
     ["H", "H", "H"],
-    [[-1.6, 0.0, 0.0], [0.0, 0.0, 0.0], [1.9, 0.08, 0.0]],  # bohr
+    [[-0.85, 0.0, 0.0], [0.0, 0.0, 0.0], [1.01, 0.04, 0.0]],  # ångström
     mult=2,
     symmetry_number=2,
 )

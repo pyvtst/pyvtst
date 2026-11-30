@@ -100,7 +100,9 @@ def test_invalid_e_max(e_max):
 
 def test_single_atom():
     with pytest.raises(ValueError, match="single atom"):
-        sum_of_states(Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2), [], 1000 * CM1)
+        sum_of_states(
+            Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr"), [], 1000 * CM1
+        )
 
 
 def test_two_dimensional_frequencies():

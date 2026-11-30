@@ -22,8 +22,10 @@ HL_K = 0.2  # Sato parameter of the high-level surface
 
 
 def species():
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2")
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H")
+    h2 = Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2", units="bohr"
+    )
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H", units="bohr")
     return h2, h, collinear_h3(1.6, 1.9)
 
 

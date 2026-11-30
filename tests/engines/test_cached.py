@@ -76,13 +76,13 @@ class BrokenEngine(CountingEngine):
 
 def water(**changes):
     coords = [[0.0, 0.0, 0.2214], [0.0, 1.4309, -0.8857], [0.0, -1.4309, -0.8857]]
-    return Molecule(("O", "H", "H"), coords).replace(**changes)
+    return Molecule(("O", "H", "H"), coords, units="bohr").replace(**changes)
 
 
 def methane(**changes):
     coords = [[0.0, 0.0, 0.0], [1.2, 1.2, 1.2], [-1.2, -1.2, 1.2], [-1.2, 1.2, -1.2]]
     coords.append([1.2, -1.2, -1.2])
-    return Molecule(("C", "H", "H", "H", "H"), coords).replace(**changes)
+    return Molecule(("C", "H", "H", "H", "H"), coords, units="bohr").replace(**changes)
 
 
 @pytest.fixture

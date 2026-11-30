@@ -168,6 +168,7 @@ class CachedEngine:
             stored = Molecule(
                 symbols.split(" "),
                 coords,
+                units="bohr",
                 charge=mol.charge,
                 mult=mol.mult,
             )

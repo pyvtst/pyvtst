@@ -9,7 +9,6 @@ import numpy as np
 import numpy.typing as npt
 
 from pyvtst.core.molecule import Molecule
-from pyvtst.core.units import BOHR_TO_ANGSTROM
 
 
 def read_xyz(
@@ -60,7 +59,8 @@ def read_xyz(
 
     return Molecule(
         symbols=tuple(symbols),
-        coords=coords / BOHR_TO_ANGSTROM,
+        coords=coords,
+        units="angstrom",
         charge=charge,
         mult=mult,
         masses=masses,

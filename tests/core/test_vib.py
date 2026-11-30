@@ -26,7 +26,7 @@ from tests.core.hessians import (
 
 def test_diatomic_matches_analytic_frequency():
     k = 0.37  # hartree/bohr²
-    mol = Molecule(["H", "F"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.73]])
+    mol = Molecule(["H", "F"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.73]], units="bohr")
     freqs, modes = normal_modes(mol, spring_hessian(mol.coords, [(0, 1)], [k]))
 
     m1, m2 = mol.masses * AMU_TO_KG
@@ -75,7 +75,7 @@ def test_linear_transition_state():
 
 
 def test_single_atom_has_no_modes():
-    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     freqs, modes = normal_modes(atom, np.zeros((3, 3)))
     assert freqs.shape == (0,)
     assert modes.shape == (0, 3)
@@ -98,7 +98,10 @@ def test_rejects_non_finite_hessian():
 
 def test_collinear_triatomic_within_tolerance_is_linear():
     mol = Molecule(
-        ["H", "H", "H"], [[-1.7, 0.0, 0.0], [0.0, 1e-4, 0.0], [1.7, 0.0, 0.0]], mult=2
+        ["H", "H", "H"],
+        [[-1.7, 0.0, 0.0], [0.0, 1e-4, 0.0], [1.7, 0.0, 0.0]],
+        mult=2,
+        units="bohr",
     )
     assert is_linear(mol)
     assert n_vibrations(mol) == 4
@@ -112,14 +115,14 @@ def test_bent_triatomic_is_not_linear():
         [r, 0.0, 0.0],
         [r * np.cos(theta), r * np.sin(theta), 0.0],
     ]
-    mol = Molecule(["O", "H", "H"], coords)
+    mol = Molecule(["O", "H", "H"], coords, units="bohr")
     assert not is_linear(mol)
     assert n_vibrations(mol) == 3
 
 
 def test_diatomic_is_linear_and_atom_is_not():
-    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]])
-    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
+    h2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, H2_BOND]], units="bohr")
+    atom = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
     assert is_linear(h2)
     assert not is_linear(atom)
     assert n_vibrations(atom) == 0

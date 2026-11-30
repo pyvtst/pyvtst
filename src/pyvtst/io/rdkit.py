@@ -6,7 +6,6 @@ import numpy as np
 import numpy.typing as npt
 
 from pyvtst.core.molecule import Molecule
-from pyvtst.core.units import BOHR_TO_ANGSTROM
 
 
 def from_smiles(
@@ -80,7 +79,8 @@ def from_smiles(
 
     return Molecule(
         symbols=tuple(atom.GetSymbol() for atom in mol.GetAtoms()),
-        coords=positions / BOHR_TO_ANGSTROM,
+        coords=positions,
+        units="angstrom",
         charge=charge,
         mult=mult,
         masses=masses,

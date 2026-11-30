@@ -18,6 +18,7 @@ def _leps():
         ["H", "H", "H"],
         [[-1.6, 0.1, 0.0], [0.0, 0.0, 0.05], [1.9, 0.2, 0.0]],
         mult=2,
+        units="bohr",
     )
     return LEPSEngine(), mol
 
@@ -29,6 +30,7 @@ def _pyscf_hf():
         ["O", "H", "H"],
         [[0.0, 0.0, 0.22], [0.0, 1.45, -0.9], [0.0, -1.4, -0.88]],
         name="water",
+        units="bohr",
     )
     # A 1e-4 bohr step amplifies SCF noise 10^4-fold; the default conv_tol of
     # 1e-10 leaves up to ~3e-3 hartree/bohr² of noise in the numeric Hessian.

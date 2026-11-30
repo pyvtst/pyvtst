@@ -19,6 +19,7 @@ with ORCA 6.0.1):
   mass-weighted) in ``$hessian``, in blocks of up to 5 columns, and the atoms
   in ``$atoms`` (bohr), moved to the centre of mass but not rotated.
 - ``job.xyz`` is the last geometry of an optimization, in angstrom.
+- The ``Angs`` keyword reads the input coordinates in angstrom.
 
 ``subprocess`` only ever runs the user's own ORCA, from a list of arguments and
 without a shell.
@@ -291,7 +292,7 @@ def _deck(
             "" if basis == NO_BASIS else basis,
             keywords,
             job,
-            "Bohrs",
+            "Angs",
         )
         if part
     )
@@ -299,7 +300,9 @@ def _deck(
     user = f"{blocks}\n" if blocks else ""
     atoms = "".join(
         f"  {symbol} {x:.12f} {y:.12f} {z:.12f}\n"
-        for symbol, (x, y, z) in zip(mol.symbols, mol.coords.tolist(), strict=True)
+        for symbol, (x, y, z) in zip(
+            mol.symbols, mol.coords_angstrom.tolist(), strict=True
+        )
     )
     return (
         f"# pyvtst {title} {formula(mol.symbols)}\n"
