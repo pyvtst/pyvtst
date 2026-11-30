@@ -54,6 +54,9 @@ class AdapterEntry:
         shared_keys: Options the optimizer takes from the ``[engine]`` table,
             so both run with the same programs and resources. They are not
             keys of the optimizer table.
+        energy_only: Lower-case ``method`` values that give energies only.
+            Loading fails when ``[engine]`` selects one; ``[high_level]``
+            accepts them.
     """
 
     fields: tuple[Field, ...]
@@ -61,6 +64,7 @@ class AdapterEntry:
     path_keys: frozenset[str] = field(default_factory=frozenset)
     requires_engine: str | None = None
     shared_keys: tuple[str, ...] = ()
+    energy_only: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -110,7 +114,11 @@ def _build_gaussian_optimizer(options: Mapping[str, Any]) -> Any:
 
 def _pyscf_entry() -> AdapterEntry:
     # The PySCF module imports PySCF itself only when an engine is built.
-    from pyvtst.engines.pyscf import HessianMode, Reference  # noqa: PLC0415
+    from pyvtst.engines.pyscf import (  # noqa: PLC0415
+        COUPLED_CLUSTER,
+        HessianMode,
+        Reference,
+    )
 
     return AdapterEntry(
         fields=(
@@ -123,9 +131,11 @@ def _pyscf_entry() -> AdapterEntry:
             Field("grid_level", "int", default=3),
             Field("max_cycle", "int", default=50),
             Field("max_memory_mb", "int", default=None),
+            Field("frozen_core", "bool", default=False),
             Field("verbose", "bool", default=False),
         ),
         build=_build_pyscf,
+        energy_only=frozenset(COUPLED_CLUSTER),
     )
 
 

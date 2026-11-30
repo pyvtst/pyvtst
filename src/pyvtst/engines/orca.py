@@ -7,7 +7,7 @@ import os
 
 from pyvtst.core.level import LevelOfTheory
 from pyvtst.core.molecule import Molecule
-from pyvtst.ports.engine import Engine, EngineResult
+from pyvtst.ports.engine import Derivatives, Engine, EngineResult, check_derivatives
 from pyvtst.ports.errors import EngineError
 from pyvtst.programs import orca
 
@@ -52,12 +52,16 @@ class OrcaEngine(Engine):
     Only ``method``, ``basis``, ``keywords``, ``blocks``, ``reference`` and
     ``hessian`` are part of :attr:`level`.
 
-    Each call runs one job: ``EnGrad`` for the energy and gradient, and
-    ``EnGrad Freq`` (or ``EnGrad NumFreq``) when the Hessian is asked for. Every
-    job is a gradient job, so the energy and gradient do not depend on whether
-    a Hessian was asked for. Wrap the engine in
-    :class:`~pyvtst.engines.CachedEngine` (as :class:`pyvtst.Reaction` does) so
-    a Hessian job also serves later energy and gradient requests.
+    Each :meth:`compute` call runs one job: ``SP`` for
+    ``derivatives="energy"``, ``EnGrad`` for ``"gradient"``, and ``EnGrad
+    Freq`` (or ``EnGrad NumFreq``) for ``"hessian"``. The gradient jobs share
+    ORCA's gradient-level SCF convergence, so the energy and gradient do not
+    depend on whether a Hessian was asked for. The single point adds
+    ``TightSCF``, the same convergence, unless ``keywords`` already choose
+    one, and needs no analytic gradient, so methods such as ``CCSD(T)`` work
+    for energies. Wrap the engine in :class:`~pyvtst.engines.CachedEngine` (as
+    :class:`pyvtst.Reaction` does) so a gradient or Hessian job also serves
+    later energy requests, and a Hessian job later gradient requests.
     """
 
     def __init__(
@@ -113,7 +117,37 @@ class OrcaEngine(Engine):
     def level(self) -> LevelOfTheory:
         return self._level
 
-    def compute(self, mol: Molecule, *, hessian: bool) -> EngineResult:
+    def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
+        if check_derivatives(derivatives) == "energy":
+            return EngineResult(self._single_point(mol))
+        return self._gradient_job(mol, hessian=derivatives == "hessian")
+
+    def _single_point(self, mol: Molecule) -> float:
+        """The energy from one ``SP`` job, with no gradient."""
+        level = self._level
+        options = dict(level.options)
+        deck = orca.single_point_deck(
+            mol,
+            method=level.method,
+            basis=level.basis,
+            reference=str(options["reference"]),
+            keywords=str(options["keywords"]),
+            blocks=str(options["blocks"]),
+            nprocs=self._settings.nprocs,
+            maxcore=self._settings.maxcore,
+        )
+        context = f"{level.key()}: ORCA SP for {orca.label(mol)}"
+        result = orca.run_job(self._settings, deck, orca.job_name("sp", mol))
+        if result.failure is not None:
+            raise EngineError(result.describe(f"{context}: {result.failure}"))
+        try:
+            return orca.final_energy(result.log)
+        except ValueError as exc:
+            raise EngineError(result.describe(f"{context}: {exc}")) from None
+
+    def _gradient_job(self, mol: Molecule, *, hessian: bool) -> EngineResult:
+        """The energy and gradient (``EnGrad``), and the Hessian too when
+        ``hessian`` (``Freq`` or ``NumFreq``), from one job."""
         level = self._level
         options = dict(level.options)
         numerical = options["hessian"] == "numerical"

@@ -89,11 +89,11 @@ class CountingLEPS(Engine):
     def level(self):
         return self.inner.level
 
-    def compute(self, mol, *, hessian):
+    def compute(self, mol, *, derivatives):
         if self.error is not None:
             raise self.error
         self.calls += 1
-        return self.inner.compute(mol, hessian=hessian)
+        return self.inner.compute(mol, derivatives=derivatives)
 
 
 class ExactOptimizer:
@@ -121,12 +121,48 @@ class ExactOptimizer:
         return OptimizationResult(out, engine.energy(out), 0)
 
 
-def leps_registry(engine):
-    """The default registry plus engine ``"leps"`` (``engine``) and optimizer
-    ``"exact"`` (option ``fail_saddle``)."""
-    return DEFAULT_REGISTRY.with_engine(
+PRODUCTS = """
+[products.p1]
+name = "H2"
+units = "bohr"
+xyz = \"\"\"
+H 0.0 0.0 0.0
+H 1.8 0.0 0.0
+\"\"\"
+
+[products.p2]
+name = "H"
+mult = 2
+xyz = "H 0 0 0"
+"""
+
+
+def dual_level_text(rates):
+    text = H3_INPUT.replace(
+        "[optimizer]", '[high_level]\ntype = "leps_hl"\n\n[optimizer]'
+    )
+    text = text.replace("[reactants.r1]", PRODUCTS.lstrip() + "\n[reactants.r1]", 1)
+    return text.replace('[[rates]]\nT = [300, 1000]\ntunneling = "eckart"\n', rates)
+
+
+def high_level_engine():
+    engine = CountingLEPS()
+    engine.inner = LEPSEngine(k=0.25)
+    return engine
+
+
+def leps_registry(engine, high_level=None):
+    """The default registry plus engine ``"leps"`` (``engine``), engine
+    ``"leps_hl"`` (``high_level``, when given) and optimizer ``"exact"``
+    (option ``fail_saddle``)."""
+    registry = DEFAULT_REGISTRY.with_engine(
         "leps", AdapterEntry(fields=(), build=lambda options: engine)
-    ).with_optimizer(
+    )
+    if high_level is not None:
+        registry = registry.with_engine(
+            "leps_hl", AdapterEntry(fields=(), build=lambda options: high_level)
+        )
+    return registry.with_optimizer(
         "exact",
         AdapterEntry(
             fields=(Field("fail_saddle", "bool", default=False),),

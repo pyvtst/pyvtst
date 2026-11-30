@@ -12,13 +12,14 @@ from pyvtst.ports import (
     LevelOfTheory,
     OptimizationResult,
     Optimizer,
+    check_derivatives,
 )
 
 
 class StubEngine:
     level = LevelOfTheory("stub", "none")
 
-    def compute(self, mol, *, hessian):
+    def compute(self, mol, *, derivatives):
         n = 3 * mol.n_atoms
         return EngineResult(0.0, np.zeros((mol.n_atoms, 3)), np.zeros((n, n)))
 
@@ -35,7 +36,7 @@ class StubEngine:
 class NoHessian:
     level = LevelOfTheory("stub", "none")
 
-    def compute(self, mol, *, hessian):
+    def compute(self, mol, *, derivatives):
         return EngineResult(0.0, np.zeros((mol.n_atoms, 3)))
 
     def energy(self, mol):
@@ -59,19 +60,30 @@ class NoCompute:
 
 
 class Harmonic(Engine):
-    """Implements only compute and inherits the other methods."""
+    """Implements only compute and inherits the other methods.
+
+    ``parts`` names what each run returns besides the energy; ``None`` means
+    exactly what was asked for.
+    """
 
     level = LevelOfTheory("harmonic", "none")
 
-    def __init__(self, hessian=True):
-        self.with_hessian = hessian
-        self.runs: list[bool] = []
+    def __init__(self, parts=None):
+        self.parts = parts
+        self.runs: list[str] = []
 
-    def compute(self, mol, *, hessian):
-        self.runs.append(hessian)
+    def compute(self, mol, *, derivatives):
+        self.runs.append(derivatives)
         n = 3 * mol.n_atoms
-        full = np.eye(n) if self.with_hessian and hessian else None
-        return EngineResult(float(np.sum(mol.coords**2)), 2 * mol.coords, full)
+        asked = {"energy": (), "gradient": ("gradient",)}.get(
+            derivatives, ("gradient", "hessian")
+        )
+        parts = asked if self.parts is None else self.parts
+        return EngineResult(
+            float(np.sum(mol.coords**2)),
+            2 * mol.coords if "gradient" in parts else None,
+            np.eye(n) if "hessian" in parts else None,
+        )
 
 
 class StubOptimizer:
@@ -104,13 +116,51 @@ def test_subclass_inherits_wrappers_over_compute():
     assert engine.energy(mol) == 1.0
     np.testing.assert_array_equal(engine.gradient(mol), 2 * mol.coords)
     np.testing.assert_array_equal(engine.hessian(mol), np.eye(6))
-    assert engine.runs == [False, False, True]
+    assert engine.runs == ["energy", "gradient", "hessian"]
 
 
-def test_inherited_hessian_needs_a_hessian():
+def test_energy_request_asks_for_no_gradient():
+    engine = Harmonic()
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    engine.energy(mol)
+    assert engine.runs == ["energy"]
+
+
+@pytest.mark.parametrize(
+    ("parts", "call", "needle"),
+    [((), "gradient", "no gradient"), (("gradient",), "hessian", "no hessian")],
+)
+def test_missing_part(parts, call, needle):
     mol = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2)
-    with pytest.raises(ValueError, match="no Hessian"):
-        Harmonic(hessian=False).hessian(mol)
+    with pytest.raises(ValueError, match=needle):
+        getattr(Harmonic(parts=parts), call)(mol)
+
+
+def test_more_than_asked_is_accepted():
+    engine = Harmonic(parts=("gradient", "hessian"))
+    mol = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    assert engine.energy(mol) == 1.0
+    result = engine.compute(mol, derivatives="energy")
+    assert result.gradient is not None
+    assert result.hessian is not None
+
+
+def test_require_returns_the_part():
+    result = EngineResult(-1.0, np.ones((1, 3)))
+    np.testing.assert_array_equal(result.require("gradient"), np.ones((1, 3)))
+    with pytest.raises(ValueError, match="hessian: the engine returned no hessian"):
+        result.require("hessian")
+
+
+@pytest.mark.parametrize("value", ["energy", "gradient", "hessian"])
+def test_accepted_derivatives(value):
+    assert check_derivatives(value) == value
+
+
+@pytest.mark.parametrize("value", ["Energy", "freq", None, 1])
+def test_unknown_derivatives(value):
+    with pytest.raises(ValueError, match="'energy', 'gradient' or 'hessian'"):
+        check_derivatives(value)
 
 
 def test_engine_result_is_immutable():

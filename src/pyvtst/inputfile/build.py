@@ -64,6 +64,11 @@ def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
     if spec.optimizer is not None:
         entry = registry.optimizers[spec.optimizer.type]
         optimizer = entry.build(spec.optimizer.kwargs)
+    high_level = None
+    if spec.high_level is not None:
+        high_level = registry.engines[spec.high_level.type].build(
+            spec.high_level.kwargs
+        )
     rxn = Reaction(
         spec.reactants,
         spec.ts,
@@ -72,6 +77,7 @@ def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
         optimizer=optimizer,
         store=spec.store,
         freq_scale=spec.freq_scale,
+        high_level=high_level,
     )
     log.points = rxn.optimize()
     if spec.needs_path:
@@ -79,7 +85,14 @@ def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
         log.path = rxn.compute_mep(**kwargs)  # type: ignore[arg-type]
     for job in spec.rates:
         path = log.path if job.needs_path else None
-        result = rxn.rates(job.T, job.theory, job.tunneling, path=path)
+        result = rxn.rates(
+            job.T,
+            job.theory,
+            job.tunneling,
+            path=path,
+            high_level_points=job.high_level_points,
+            ispe_range=job.ispe_range,
+        )
         log.results.append(result)
         log.fits.append(_fit(result, job.arrhenius))
 

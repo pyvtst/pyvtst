@@ -46,11 +46,11 @@ class FailingEngine(Engine):
     def level(self):
         return LevelOfTheory("failing", "none")
 
-    def compute(self, mol, *, hessian):
+    def compute(self, mol, *, derivatives):
         self.calls += 1
         if self.calls == 3:
             raise self.error
-        return self.inner.compute(mol, hessian=hessian)
+        return self.inner.compute(mol, derivatives=derivatives)
 
 
 def test_satisfies_protocol():

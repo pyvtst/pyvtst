@@ -44,13 +44,13 @@ class CountingEngine(Engine):
     def level(self):
         return self.inner.level
 
-    def compute(self, mol, *, hessian):
+    def compute(self, mol, *, derivatives):
         if self.fail_after is not None and self.calls["compute"] >= self.fail_after:
             raise RuntimeError("engine crashed")
         self.calls["compute"] += 1
-        self.calls["hessian"] += hessian
+        self.calls["hessian"] += derivatives == "hessian"
         self.computed_coords.append(np.array(mol.coords))
-        return self.inner.compute(mol, hessian=hessian)
+        return self.inner.compute(mol, derivatives=derivatives)
 
 
 class CountingOptimizer:

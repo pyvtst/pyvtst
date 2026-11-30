@@ -11,7 +11,12 @@ import numpy.typing as npt
 from pyvtst.core.keys import cache_key, molecule_key
 from pyvtst.core.level import LevelOfTheory
 from pyvtst.core.molecule import Molecule
-from pyvtst.ports.engine import Engine, EngineResult
+from pyvtst.ports.engine import (
+    Derivatives,
+    Engine,
+    EngineResult,
+    check_derivatives,
+)
 from pyvtst.ports.store import Record, Store, Value
 
 FloatArray = npt.NDArray[np.float64]
@@ -28,9 +33,14 @@ class CachedEngine:
             its fully qualified class name; pin it to keep a cache valid
             across a class rename.
 
-    On a miss the wrapped engine's :meth:`~pyvtst.ports.Engine.compute` runs
-    once, and every result it returns is stored: a Hessian request also stores
-    the energy and gradient, and an energy request also stores the gradient.
+    A request for ``derivatives`` is a hit when every part up to that level
+    is stored: the energy for ``"energy"``, the energy and gradient for
+    ``"gradient"``, all three for ``"hessian"``. On a miss the wrapped
+    engine's :meth:`~pyvtst.ports.Engine.compute` runs once with the same
+    ``derivatives``, and every part it returns is stored: a Hessian run also
+    stores the energy and gradient, and an energy-only run stores only the
+    energy. :meth:`energy`, :meth:`gradient` and :meth:`hessian` go through
+    :meth:`compute`.
 
     A result is reused when the result kind, the molecule (without masses,
     which Born-Oppenheimer results do not depend on), the level of theory and
@@ -56,32 +66,35 @@ class CachedEngine:
     def level(self) -> LevelOfTheory:
         return self._engine.level
 
-    def compute(self, mol: Molecule, *, hessian: bool) -> EngineResult:
+    def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
+        derivatives = check_derivatives(derivatives)
         energy = self._stored("energy", mol, _energy)
-        gradient = self._stored("gradient", mol, _gradient)
-        full = self._stored("hessian", mol, _hessian) if hessian else None
-        if energy is None or gradient is None or (hessian and full is None):
-            return self._computed(mol, hessian=hessian)
-        return EngineResult(energy, gradient, full)
+        gradient = (
+            None
+            if derivatives == "energy"
+            else self._stored("gradient", mol, _gradient)
+        )
+        full = (
+            self._stored("hessian", mol, _hessian) if derivatives == "hessian" else None
+        )
+        hit = energy is not None and (
+            derivatives == "energy"
+            or (
+                gradient is not None and (derivatives == "gradient" or full is not None)
+            )
+        )
+        if not hit:
+            return self._computed(mol, derivatives)
+        return EngineResult(cast(float, energy), gradient, full)
 
     def energy(self, mol: Molecule) -> float:
-        energy = self._stored("energy", mol, _energy)
-        if energy is None:
-            return self._computed(mol, hessian=False).energy
-        return energy
+        return self.compute(mol, derivatives="energy").energy
 
     def gradient(self, mol: Molecule) -> FloatArray:
-        gradient = self._stored("gradient", mol, _gradient)
-        if gradient is None:
-            return self._computed(mol, hessian=False).gradient
-        return gradient
+        return self.compute(mol, derivatives="gradient").require("gradient")
 
     def hessian(self, mol: Molecule) -> FloatArray:
-        full = self._stored("hessian", mol, _hessian)
-        if full is None:
-            # _computed with hessian=True always returns a Hessian.
-            return cast(FloatArray, self._computed(mol, hessian=True).hessian)
-        return full
+        return self.compute(mol, derivatives="hessian").require("hessian")
 
     def _key(self, kind: str, mol: Molecule) -> str:
         level = self._engine.level
@@ -96,28 +109,24 @@ class CachedEngine:
             return None
         return self._verified(record, kind, mol, self._engine.level, check)
 
-    def _computed(self, mol: Molecule, *, hessian: bool) -> EngineResult:
+    def _computed(self, mol: Molecule, derivatives: Derivatives) -> EngineResult:
         """Run the wrapped engine once and store every result it returns."""
-        raw = self._engine.compute(mol, hessian=hessian)
+        raw = self._engine.compute(mol, derivatives=derivatives)
         if not isinstance(raw, EngineResult):
             raise ValueError(
                 f"compute: expected an EngineResult, got {type(raw).__name__}"
             )
-        if hessian and raw.hessian is None:
-            raise ValueError("hessian: compute(hessian=True) returned no Hessian")
-        # Every result is checked before any is stored.
+        # Every part asked for must be there; each is checked before any is
+        # stored.
+        if derivatives != "energy":
+            raw.require("gradient")
+        if derivatives == "hessian":
+            raw.require("hessian")
         result = EngineResult(
             _energy(raw.energy, mol),
-            _gradient(raw.gradient, mol),
+            None if raw.gradient is None else _gradient(raw.gradient, mol),
             None if raw.hessian is None else _hessian(raw.hessian, mol),
         )
-        level = self._engine.level
-        inputs: Record = {
-            "level": level.key(),
-            "engine": self.engine_id,
-            "symbols": " ".join(mol.symbols),
-            "coords": np.array(mol.coords),
-        }
         values: dict[str, Value | None] = {
             "energy": result.energy,
             "gradient": result.gradient,
@@ -125,8 +134,18 @@ class CachedEngine:
         }
         for kind, value in values.items():
             if value is not None:
-                self._store.put(self._key(kind, mol), {kind: value, **inputs})
+                self._put(kind, mol, value)
         return result
+
+    def _put(self, kind: str, mol: Molecule, value: Value) -> None:
+        """Store one checked result with the inputs it was computed from."""
+        inputs: Record = {
+            "level": self._engine.level.key(),
+            "engine": self.engine_id,
+            "symbols": " ".join(mol.symbols),
+            "coords": np.array(mol.coords),
+        }
+        self._store.put(self._key(kind, mol), {kind: value, **inputs})
 
     def _verified(
         self,

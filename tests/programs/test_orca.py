@@ -615,6 +615,61 @@ def test_analytic_hessian_deck():
     )
 
 
+def single_point(mol=H2, **changes):
+    options: dict[str, Any] = {
+        "method": "hf",
+        "basis": "3-21g",
+        "reference": "auto",
+        "keywords": "",
+        "blocks": "",
+        "nprocs": 1,
+        "maxcore": 2000,
+    }
+    options.update(changes)
+    return orca.single_point_deck(mol, **options)
+
+
+def test_single_point_deck():
+    assert single_point() == (
+        "# pyvtst sp H2\n! hf 3-21g SP TightSCF Bohrs\n%maxcore 2000\n\n" + ATOMS_H2
+    )
+
+
+@pytest.mark.parametrize("scf", ["VeryTightSCF", "normalscf", "ScfConv9"])
+def test_single_point_keeps_the_users_scf_convergence(scf):
+    line = single_point(keywords=f"d3bj {scf}").splitlines()[1]
+    assert line == f"! hf 3-21g d3bj {scf} SP Bohrs"
+
+
+def test_single_point_deck_has_no_gradient_or_hessian():
+    deck = single_point(method="ccsd(t)", basis="cc-pvdz", reference="unrestricted")
+    assert deck.splitlines()[1] == "! UHF ccsd(t) cc-pvdz SP TightSCF Bohrs"
+    assert "EnGrad" not in deck
+    assert "Freq" not in deck
+
+
+def test_final_energy_is_the_last_one():
+    log = (
+        "FINAL SINGLE POINT ENERGY       -1.000000000000\n"
+        "  some text\n"
+        "FINAL SINGLE POINT ENERGY      -76.123456789012\n"
+    )
+    assert orca.final_energy(log) == -76.123456789012
+
+
+@pytest.mark.parametrize(
+    ("log", "needle"),
+    [
+        ("ORCA TERMINATED NORMALLY\n", "no FINAL SINGLE POINT ENERGY"),
+        ("FINAL SINGLE POINT ENERGY      abc\n", "not a number"),
+        ("FINAL SINGLE POINT ENERGY      nan\n", "not finite"),
+    ],
+)
+def test_bad_final_energy(log, needle):
+    with pytest.raises(ValueError, match=needle):
+        orca.final_energy(log)
+
+
 def test_numerical_hessian_deck():
     assert "! hf 3-21g EnGrad NumFreq Bohrs\n" in engine(hessian=True, numerical=True)
 

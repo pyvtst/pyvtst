@@ -12,7 +12,14 @@ from pyvtst.inputfile import load, run
 from pyvtst.inputfile.build import RunLog
 from pyvtst.inputfile.cli import main
 from pyvtst.inputfile.report import render
-from tests.inputfile.conftest import H3_INPUT, PYSCF_INPUT, CountingLEPS, leps_registry
+from tests.inputfile.conftest import (
+    H3_INPUT,
+    PYSCF_INPUT,
+    CountingLEPS,
+    dual_level_text,
+    high_level_engine,
+    leps_registry,
+)
 
 
 def masked(report):
@@ -204,3 +211,60 @@ def test_main_module_in_process(monkeypatch, tmp_path, capsys):
     assert "nothere.toml" in capsys.readouterr().err
     # Imported under its own name, the module runs nothing.
     runpy.run_module("pyvtst.__main__")
+
+
+# Dual level
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_dual_level_report(write, tmp_path):
+    registry = leps_registry(CountingLEPS(), high_level_engine())
+    rates = '[[rates]]\nT = 300\ntheory = "cvt"\n'
+    path = write(dual_level_text(rates))
+    (result,) = run(path, output=tmp_path / "h3.out", registry=registry)
+    report = (tmp_path / "h3.out").read_text()
+    dual = result.dual_level
+    assert dual is not None
+    assert dual.correction is not None
+
+    assert "high-level engine: leps_hl" in "\n".join(section(report, "SETTINGS"))
+
+    points = section(report, "STATIONARY POINTS")
+    for i, line in enumerate(points):
+        if line.startswith("  energy:"):
+            assert points[i + 1].startswith("  high-level energy:")
+    assert sum(line.startswith("  high-level energy:") for line in points) == 5
+
+    barrier = "\n".join(section(report, "BARRIER"))
+    assert f"{dual.barrier_ll_kcal:.4f} kcal/mol" in barrier
+    assert f"{dual.barrier_hl_kcal:.4f} kcal/mol" in barrier
+
+    rates_text = section(report, "RATE CONSTANTS")
+    table = rates_text.index(f"k in {result.units}")
+    ispe = rates_text.index(next(x for x in rates_text if x.startswith("ISPE:")))
+    assert ispe < table
+    assert f"s0 = {dual.correction.s0:.6f} bohr" in rates_text[ispe]
+    assert f"L = {dual.correction.length:.6f} bohr" in rates_text[ispe]
+    nodes = rates_text[ispe + 2 : table]
+    assert sum(bool(line.strip()) for line in nodes) == 9
+    assert report.rstrip().splitlines()[-1] == "pyvtst finished normally"
+
+
+def test_single_level_report_has_no_dual_level_parts(write, registry, tmp_path):
+    run(write(H3_INPUT), output=tmp_path / "h3.out", registry=registry)
+    report = (tmp_path / "h3.out").read_text()
+    for text in ("high-level", "ISPE", "low-level"):
+        assert text not in report
+    assert "ZPE-corrected barrier dE0:" in report
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_dual_level_job_without_a_path_has_no_ispe_table(write, tmp_path):
+    registry = leps_registry(CountingLEPS(), high_level_engine())
+    path = write(dual_level_text('[[rates]]\nT = 300\ntunneling = "wigner"\n'))
+    (result,) = run(path, output=tmp_path / "h3.out", registry=registry)
+    report = (tmp_path / "h3.out").read_text()
+    assert result.dual_level is not None
+    assert result.dual_level.correction is None
+    assert "ISPE" not in report
+    assert "high-level ZPE-corrected barrier dE0:" in report

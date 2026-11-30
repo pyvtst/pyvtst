@@ -11,6 +11,8 @@ from tests.inputfile.conftest import (
     H3_INPUT,
     CountingLEPS,
     ExactOptimizer,
+    dual_level_text,
+    high_level_engine,
     leps_registry,
 )
 
@@ -177,3 +179,56 @@ def test_default_optimizer(write, registry):
     (result,) = run(write(text), registry=registry)
     direct = direct_reaction(CountingLEPS()).rates([300, 1000], tunneling="eckart")
     np.testing.assert_allclose(result.k, direct.k, rtol=1e-3)
+
+
+# Dual level
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_two_leps_engines_run_dual_level(write):
+    low, high = CountingLEPS(), high_level_engine()
+    registry = leps_registry(low, high)
+    rates = '[[rates]]\nT = [300, 1000]\ntheory = "cvt"\nhigh_level_points = 2\n'
+    (result,) = run(write(dual_level_text(rates)), registry=registry)
+    assert result.dual_level is not None
+    assert high.calls > 0
+
+    direct_high = high_level_engine()
+    rxn = direct_reaction(CountingLEPS())
+    rxn = Reaction(
+        rxn.reactants,
+        rxn.ts,
+        CountingLEPS(),
+        products=(
+            Molecule(["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2"),
+            Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, name="H"),
+        ),
+        optimizer=ExactOptimizer(),
+        high_level=direct_high,
+    )
+    direct = rxn.rates([300, 1000], "cvt", high_level_points=2)
+    assert high.calls == direct_high.calls
+    np.testing.assert_allclose(result.k, direct.k, rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_user_given_ispe_range_reaches_the_result(write):
+    registry = leps_registry(CountingLEPS(), high_level_engine())
+    rates = '[[rates]]\nT = 300\ntheory = "cvt"\nispe_range = 0.8\n'
+    (result,) = run(write(dual_level_text(rates)), registry=registry)
+    assert result.dual_level is not None
+    assert result.dual_level.correction is not None
+    assert result.dual_level.correction.length == pytest.approx(0.8)
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_jobs_share_high_level_energies(write):
+    low, high = CountingLEPS(), high_level_engine()
+    registry = leps_registry(low, high)
+    one = '[[rates]]\nT = 300\ntheory = "cvt"\nhigh_level_points = 2\n'
+    run(write(dual_level_text(one)), registry=registry)
+    single = high.calls
+    two = one + "\n" + one.replace("T = 300", "T = 500")
+    high.calls = 0
+    run(write(dual_level_text(two), "two.toml"), registry=registry)
+    assert high.calls == single

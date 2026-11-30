@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from pyvtst.core.dual_level import DualLevelResult
 from pyvtst.core.mep import ReactionPath
 from pyvtst.core.molecule import Molecule
 from pyvtst.core.stationary import StationaryPoint
@@ -14,7 +15,7 @@ from pyvtst.core.units import HARTREE_TO_KCAL_PER_MOL
 from pyvtst.inputfile.build import RunLog
 from pyvtst.inputfile.registry import DEFAULT_REGISTRY, Registry
 from pyvtst.inputfile.schema import AdapterSpec
-from pyvtst.reaction import StationaryPoints
+from pyvtst.reaction import RateResult, StationaryPoints
 
 WIDTH = 78
 RULE = "=" * WIDTH
@@ -91,8 +92,7 @@ def render(log: RunLog, trajectory: Path | None = None) -> str:
     if log.points is not None:
         _section(out, "STATIONARY POINTS", _stationary_points(log, log.points))
     if log.results:
-        barrier = log.results[0].barrier_kcal
-        _section(out, "BARRIER", [f"ZPE-corrected barrier dE0: {barrier:.4f} kcal/mol"])
+        _section(out, "BARRIER", _barrier(log.results[0]))
     if log.path is not None:
         _section(out, "REACTION PATH", _path(log.path, trajectory))
     if log.results:
@@ -132,6 +132,8 @@ def _default_optimizer(registry: Registry) -> list[str]:
 def _settings(log: RunLog) -> list[str]:
     spec = log.spec
     lines = _adapter("engine", spec.engine)
+    if spec.high_level is not None:
+        lines += _adapter("high-level engine", spec.high_level)
     if spec.optimizer is not None:
         lines += _adapter("optimizer", spec.optimizer)
     else:
@@ -151,6 +153,7 @@ def _settings(log: RunLog) -> list[str]:
 
 def _stationary_points(log: RunLog, points: StationaryPoints) -> list[str]:
     spec = log.spec
+    dual = next((r.dual_level for r in log.results if r.dual_level), None)
     lines: list[str] = []
     entries: list[tuple[str, Molecule, StationaryPoint]] = [
         ("reactant", m, p)
@@ -162,7 +165,8 @@ def _stationary_points(log: RunLog, points: StationaryPoints) -> list[str]:
             ("product", m, p)
             for m, p in zip(spec.products, points.products, strict=True)
         ]
-    for role, guess, sp in entries:
+    hl_energies = None if dual is None else _hl_energies(dual)
+    for n, (role, guess, sp) in enumerate(entries):
         mol = sp.molecule
         lines.append(f"{role} {guess.name!r}")
         lines.append(
@@ -170,6 +174,8 @@ def _stationary_points(log: RunLog, points: StationaryPoints) -> list[str]:
             f"symmetry number {mol.symmetry_number}"
         )
         lines.append(f"  energy: {sp.energy:.10f} hartree")
+        if hl_energies is not None and n < len(hl_energies):
+            lines.append(f"  high-level energy: {hl_energies[n]:.10f} hartree")
         lines.append("  geometry (angstrom):")
         for symbol, (x, y, z) in zip(mol.symbols, mol.coords_angstrom, strict=True):
             lines.append(f"    {symbol:<3}{x:14.6f}{y:14.6f}{z:14.6f}")
@@ -206,6 +212,8 @@ def _rates(log: RunLog) -> list[str]:
     ):
         tunneling = job.tunneling if job.tunneling is not None else "none"
         lines.append(f"job {i}: theory {job.theory}, tunneling {tunneling}")
+        if result.dual_level is not None:
+            lines.extend(_ispe_table(result.dual_level))
         lines.append(f"k in {result.units}")
         lines.extend(result.table().splitlines())
         if isinstance(fit, str):
@@ -214,3 +222,38 @@ def _rates(log: RunLog) -> list[str]:
             lines.extend(["", *str(fit).splitlines()])
         lines.append("")
     return lines[:-1]
+
+
+def _hl_energies(dual: DualLevelResult) -> list[float]:
+    """The HL energies in report order: reactants, transition state, products."""
+    return [*dual.hl_reactants, dual.hl_ts, *(dual.hl_products or ())]
+
+
+def _barrier(result: RateResult) -> list[str]:
+    dual = result.dual_level
+    if dual is None:
+        return [f"ZPE-corrected barrier dE0: {result.barrier_kcal:.4f} kcal/mol"]
+    return [
+        f"low-level ZPE-corrected barrier dE0:  {dual.barrier_ll_kcal:.4f} kcal/mol",
+        f"high-level ZPE-corrected barrier dE0: {dual.barrier_hl_kcal:.4f} kcal/mol",
+    ]
+
+
+def _ispe_table(dual: DualLevelResult) -> list[str]:
+    """The ISPE nodes of a job that uses a path; nothing without a correction."""
+    if dual.correction is None:
+        return []
+    lines = [
+        f"ISPE: s0 = {dual.correction.s0:.6f} bohr, "
+        f"L = {dual.correction.length:.6f} bohr",
+        f"{'s (bohr)':>12}{'z':>12}{'dV (kcal/mol)':>16}",
+    ]
+    for s, z, dv in zip(
+        dual.correction.nodes_s,
+        dual.correction.nodes_z,
+        dual.correction.nodes_dv,
+        strict=True,
+    ):
+        lines.append(f"{s:12.4f}{z:12.6f}{dv * HARTREE_TO_KCAL_PER_MOL:16.6f}")
+    lines.append("")
+    return lines

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 pyscf = pytest.importorskip("pyscf")
-from pyscf import scf  # noqa: E402
+from pyscf import cc, scf  # noqa: E402
 
 from pyvtst import Molecule  # noqa: E402
 from pyvtst.core.finite_difference import fd_hessian  # noqa: E402
@@ -171,3 +171,109 @@ def test_element_missing_from_basis():
     potassium = Molecule(["K"], [[0.0, 0.0, 0.0]], mult=2)
     with pytest.raises(ValueError, match="cannot describe K"):
         PySCFEngine("HF", "cc-pvdz").energy(potassium)
+
+
+# --- coupled cluster ----------------------------------------------------------
+
+
+@pytest.fixture
+def h2():
+    return Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]], name="H2")
+
+
+def test_coupled_cluster_level():
+    level = PySCFEngine("CCSD(T)", "cc-pVDZ", frozen_core=True).level
+    assert (level.method, level.basis) == ("ccsd(t)", "cc-pvdz")
+    options = dict(level.options)
+    assert options["frozen_core"] is True
+    assert set(options) == {"reference", "frozen_core", "conv_tol"}
+
+
+def test_frozen_core_is_part_of_the_coupled_cluster_level():
+    assert (
+        PySCFEngine("CCSD", "sto-3g").level
+        != PySCFEngine("CCSD", "sto-3g", frozen_core=True).level
+    )
+
+
+def test_existing_levels_have_no_frozen_core():
+    level = PySCFEngine("MP2", "sto-3g").level
+    assert "frozen_core" not in dict(level.options)
+    assert level.key() == (
+        "mp2/sto-3g?conv_tol=f:1e-10&fd_step=f:0.005&hessian=s:fd&reference=s:auto"
+    )
+
+
+def test_frozen_core_without_coupled_cluster():
+    with pytest.raises(ValueError, match="frozen_core"):
+        PySCFEngine("MP2", "sto-3g", frozen_core=True)
+
+
+@pytest.mark.parametrize("hessian", ["analytic", "fd"])
+def test_coupled_cluster_needs_the_auto_hessian_mode(hessian):
+    with pytest.raises(ValueError, match="energies only"):
+        PySCFEngine("CCSD(T)", "sto-3g", hessian=hessian)
+
+
+@pytest.mark.parametrize("call", ["compute", "gradient", "hessian"])
+def test_coupled_cluster_gives_no_gradient(h2, call):
+    engine = PySCFEngine("CCSD(T)", "sto-3g")
+    args = {"derivatives": "gradient"} if call == "compute" else {}
+    with pytest.raises(ValueError, match="energies only"):
+        getattr(engine, call)(h2, **args)
+
+
+class FakeCCSD:
+    """Stands in for pyscf.cc.CCSD, so no test runs a coupled-cluster calculation."""
+
+    def __init__(self, mf, frozen=None, *, converged=True):
+        self.mf, self.frozen, self.converged = mf, frozen, converged
+        self.max_cycle = None
+        self.e_tot = float("nan")
+
+    def kernel(self):
+        self.e_tot = self.mf.e_tot - 0.25
+
+    def ccsd_t(self):
+        return -0.125
+
+
+@pytest.fixture
+def fake_ccsd(monkeypatch):
+    """Put FakeCCSD in place of pyscf.cc.CCSD and return the solvers it makes."""
+    made = []
+
+    def make(mf, frozen=None):
+        made.append(FakeCCSD(mf, frozen))
+        return made[-1]
+
+    monkeypatch.setattr(cc, "CCSD", make)
+    return made
+
+
+@pytest.mark.parametrize(("method", "triples"), [("CCSD", 0.0), ("CCSD(T)", -0.125)])
+def test_coupled_cluster_energy_on_the_hf_reference(h2, fake_ccsd, method, triples):
+    hf = PySCFEngine("HF", "sto-3g").energy(h2)
+    result = PySCFEngine(method, "sto-3g", max_cycle=40).compute(
+        h2, derivatives="energy"
+    )
+    assert result.energy == pytest.approx(hf - 0.25 + triples, abs=1e-9)
+    assert result.gradient is None
+    assert result.hessian is None
+    (solver,) = fake_ccsd
+    assert isinstance(solver.mf, scf.hf.RHF)
+    assert solver.mf.converged
+    assert (solver.frozen, solver.max_cycle) == (None, 40)
+
+
+def test_frozen_core_freezes_the_chemical_core(water, fake_ccsd):
+    PySCFEngine("CCSD", "sto-3g", frozen_core=True).energy(water)
+    assert fake_ccsd[0].frozen == 1
+
+
+def test_coupled_cluster_not_converged(h2, monkeypatch):
+    monkeypatch.setattr(
+        cc, "CCSD", lambda mf, frozen=None: FakeCCSD(mf, frozen, converged=False)
+    )
+    with pytest.raises(EngineError, match="amplitudes did not converge for H2"):
+        PySCFEngine("CCSD(T)", "sto-3g").energy(h2)

@@ -1,4 +1,5 @@
-"""PySCF engine: HF, DFT and MP2. PySCF is imported when an engine is built."""
+"""PySCF engine: HF, DFT, MP2, and CCSD and CCSD(T) energies. PySCF is imported
+when an engine is built."""
 
 from __future__ import annotations
 
@@ -11,18 +12,23 @@ import numpy.typing as npt
 from pyvtst.core.finite_difference import fd_hessian
 from pyvtst.core.level import LevelOfTheory, OptionValue
 from pyvtst.core.molecule import Molecule
-from pyvtst.ports.engine import Engine, EngineResult
+from pyvtst.ports.engine import Derivatives, Engine, EngineResult, check_derivatives
 from pyvtst.ports.errors import EngineError
 
 FloatArray = npt.NDArray[np.float64]
 Reference = Literal["auto", "restricted", "unrestricted"]
 HessianMode = Literal["auto", "analytic", "fd"]
 
+# Coupled-cluster methods: energies only, through a single point.
+COUPLED_CLUSTER = {"ccsd": False, "ccsd(t)": True}  # name -> with triples
+
 
 def _import_pyscf() -> Any:
     # PySCF is optional, so it is imported on first use rather than at load time.
     try:
         import pyscf  # noqa: PLC0415
+        import pyscf.cc  # noqa: PLC0415
+        import pyscf.data.elements  # noqa: PLC0415
         import pyscf.dft.libxc  # noqa: PLC0415
         import pyscf.mp  # noqa: PLC0415
     except ImportError as exc:
@@ -36,15 +42,18 @@ class PySCFEngine(Engine):
     """Energies, gradients and Hessians from PySCF.
 
     Args:
-        method: ``"HF"``, ``"MP2"`` or any exchange-correlation functional PySCF
-            recognises, case-insensitively.
+        method: ``"HF"``, ``"MP2"``, ``"CCSD"``, ``"CCSD(T)"`` or any
+            exchange-correlation functional PySCF recognises,
+            case-insensitively. ``"CCSD"`` and ``"CCSD(T)"`` give energies
+            only, for example as the high level of a dual-level calculation.
         basis: Basis-set name.
         reference: ``"auto"`` uses a restricted reference for singlets and an
             unrestricted one otherwise; ``"restricted"`` or ``"unrestricted"``
             force the choice.
         hessian: ``"auto"`` uses analytic Hessians for HF and DFT and finite
             differences of analytic gradients for MP2; ``"analytic"`` and
-            ``"fd"`` force the choice.
+            ``"fd"`` force the choice. Coupled cluster accepts only
+            ``"auto"``.
         fd_step: Finite-difference step in bohr (finite-difference Hessians
             only).
         conv_tol: SCF energy convergence threshold in hartree.
@@ -55,10 +64,14 @@ class PySCFEngine(Engine):
             RAM available. ``None`` keeps PySCF's own default, which honours
             the ``PYSCF_MAX_MEMORY`` environment variable.
         verbose: Print PySCF's output.
+        frozen_core: Freeze the core orbitals in coupled cluster (PySCF's
+            chemical core). Only for ``"CCSD"`` and ``"CCSD(T)"``.
 
     Each call runs a fresh SCF, so results never depend on earlier calls.
     :meth:`compute` takes the energy, gradient and analytic Hessian from one
-    SCF; :meth:`energy` alone skips the gradient.
+    SCF; ``derivatives="energy"`` (and so :meth:`energy`) skips the gradient.
+    With coupled cluster, ``"gradient"`` and ``"hessian"`` (and so
+    :meth:`gradient` and :meth:`hessian`) raise ``ValueError``.
     """
 
     def __init__(
@@ -74,11 +87,15 @@ class PySCFEngine(Engine):
         max_cycle: int = 50,
         max_memory_mb: int | None = None,
         verbose: bool = False,
+        frozen_core: bool = False,
     ) -> None:
         self._pyscf = _import_pyscf()
         name = method.strip().lower()
+        self._triples = COUPLED_CLUSTER.get(name, False)
         if name in ("hf", "mp2"):
             self._kind = name
+        elif name in COUPLED_CLUSTER:
+            self._kind = "cc"
         else:
             try:
                 self._pyscf.dft.libxc.parse_xc(name)
@@ -91,6 +108,15 @@ class PySCFEngine(Engine):
             raise ValueError(f"hessian: unknown Hessian mode {hessian!r}")
         if hessian == "analytic" and self._kind == "mp2":
             raise ValueError(f"hessian: no analytic Hessian for method {method!r}")
+        if hessian != "auto" and self._kind == "cc":
+            raise ValueError(
+                f"hessian: method {method!r} gives energies only; leave hessian "
+                f'at "auto", got {hessian!r}'
+            )
+        if frozen_core and self._kind != "cc":
+            raise ValueError(
+                f"frozen_core: only for CCSD and CCSD(T), not method {method!r}"
+            )
         if not fd_step > 0:
             raise ValueError(f"fd_step: must be positive, got {fd_step}")
         if max_cycle < 1:
@@ -106,11 +132,15 @@ class PySCFEngine(Engine):
         self._max_cycle = int(max_cycle)
         self._max_memory_mb = None if max_memory_mb is None else int(max_memory_mb)
         self._verbose = verbose
+        self._frozen_core = bool(frozen_core)
 
         # The key records the Hessian mode actually used, so "auto" and the
         # mode it resolves to share a key; fd_step only matters for "fd".
+        # Coupled cluster has no Hessian, so no Hessian mode either.
         options: list[tuple[str, OptionValue]] = [("reference", reference)]
-        if self._analytic_hessian:
+        if self._kind == "cc":
+            options.append(("frozen_core", self._frozen_core))
+        elif self._analytic_hessian:
             options.append(("hessian", "analytic"))
         else:
             options += [("hessian", "fd"), ("fd_step", self._fd_step)]
@@ -123,7 +153,19 @@ class PySCFEngine(Engine):
     def level(self) -> LevelOfTheory:
         return self._level
 
-    def compute(self, mol: Molecule, *, hessian: bool) -> EngineResult:
+    def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
+        derivatives = check_derivatives(derivatives)
+        if self._kind == "cc" and derivatives != "energy":
+            raise ValueError(
+                f"{self._level.key()}: method {self._level.method!r} gives "
+                'energies only; use derivatives="energy" or energy()'
+            )
+        if derivatives == "energy":
+            mf, post = self._run(mol)
+            if self._kind == "cc":
+                return EngineResult(self._coupled_cluster(mol, mf))
+            return EngineResult(float(post.e_tot if post is not None else mf.e_tot))
+        hessian = derivatives == "hessian"
         if hessian and not self._analytic_hessian:
             energy, gradient = self._energy_gradient(mol)
             full = fd_hessian(
@@ -141,9 +183,22 @@ class PySCFEngine(Engine):
         full = h.transpose(0, 2, 1, 3).reshape(3 * n, 3 * n).copy()
         return EngineResult(energy, gradient, full)
 
-    def energy(self, mol: Molecule) -> float:
-        mf, post = self._run(mol)
-        return float(post.e_tot if post is not None else mf.e_tot)
+    def _coupled_cluster(self, mol: Molecule, mf: Any) -> float:
+        """The CCSD or CCSD(T) total energy on a converged HF reference."""
+        pyscf = self._pyscf
+        frozen = pyscf.data.elements.chemcore(mf.mol) if self._frozen_core else None
+        solver = pyscf.cc.CCSD(mf, frozen=frozen)
+        solver.max_cycle = self._max_cycle
+        solver.kernel()
+        if not solver.converged:
+            raise EngineError(
+                f"{self._level.key()}: coupled-cluster amplitudes did not "
+                f"converge for {_label(mol)}"
+            )
+        energy = float(solver.e_tot)
+        if self._triples:
+            energy += float(solver.ccsd_t())
+        return energy
 
     def _energy_gradient(self, mol: Molecule) -> tuple[float, FloatArray]:
         """Energy and gradient from a fresh SCF (and MP2)."""

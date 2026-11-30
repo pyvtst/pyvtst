@@ -4,9 +4,10 @@
 :func:`orca_main` with the current interpreter.
 
 Fake ``orca job.inp`` reads the deck and evaluates the LEPS surface at its
-geometry (``EnGrad``: ``job.engrad``; ``Freq`` or ``NumFreq``: also
-``job.hess``) or optimizes on it (``Opt``/``TightOpt``/``VeryTightOpt``: Newton
-steps to a minimum; ``OptTS``: to a first-order saddle point), and writes
+geometry (``SP``: energy only; ``EnGrad``: ``job.engrad``; ``Freq`` or
+``NumFreq``: also ``job.hess``) or optimizes on it (``Opt``/``TightOpt``/
+``VeryTightOpt``: Newton steps to a minimum; ``OptTS``: to a first-order
+saddle point), and writes
 ``job.xyz``. It prints its log to stdout with the marker lines ORCA 6 prints,
 and MPI-like noise to stderr, as ORCA does on a parallel machine. The files
 follow the layouts ORCA 6.0.1 writes: ``job.hess`` has the geometry moved to
@@ -23,6 +24,9 @@ the centre of mass. Every call appends its deck to a calls file.
 - ``rotated``: the result files have x and y swapped.
 - ``hang``: the run sleeps for an hour.
 - ``not_orca``: a different program, with no ORCA output.
+- ``no_energy``: normal termination, but no ``FINAL SINGLE POINT ENERGY``.
+
+Every evaluation prints ``FINAL SINGLE POINT ENERGY``, as ORCA does.
 """
 
 from __future__ import annotations
@@ -318,8 +322,16 @@ def orca_main(argv: list[str], calls: str) -> int:
         out.write(NORMAL)
         return 0
 
+    if "sp" in parsed.keywords:
+        assert "engrad" not in parsed.keywords
+        assert not {"freq", "numfreq"} & set(parsed.keywords)
+        _final(out, engine.energy(mol), mode)
+        out.write(NORMAL)
+        return 0
+
     assert "engrad" in parsed.keywords
     energy, gradient = engine.energy(mol), np.asarray(engine.gradient(mol))
+    _final(out, energy, mode)
     (jobdir / "job.engrad").write_text(
         _engrad(energy, gradient, numbers, frame(mol.coords)), "utf-8"
     )
@@ -338,6 +350,11 @@ def orca_main(argv: list[str], calls: str) -> int:
         )
     out.write(NORMAL)
     return 0
+
+
+def _final(out: Any, energy: float, mode: str) -> None:
+    if mode != "no_energy":
+        out.write(f"FINAL SINGLE POINT ENERGY      {energy:20.12f}\n")
 
 
 def _optimize(

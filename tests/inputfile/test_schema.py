@@ -74,6 +74,7 @@ def test_minimal_valid_input(write):
         "grid_level": 3,
         "max_cycle": 50,
         "max_memory_mb": None,
+        "frozen_core": False,
         "verbose": False,
     }
     assert not spec.needs_path
@@ -558,7 +559,7 @@ def test_documented_examples_load(write, doc):
 
 
 def test_documented_gaussian_tables_load(write):
-    example, gaussian, _ = toml_blocks(DOCS / "docs/user/inputfile.md")
+    example, gaussian, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
     head, rest = example.split("[engine]")
     _, tail = rest.split("[reactants.r1]")
     spec = load(write(head + gaussian + "\n[reactants.r1]" + tail))
@@ -568,7 +569,7 @@ def test_documented_gaussian_tables_load(write):
 
 
 def test_documented_orca_tables_load(write, fake_orca):
-    example, _, orca = toml_blocks(DOCS / "docs/user/inputfile.md")
+    example, _, orca, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
     head, rest = example.split("[engine]")
     _, tail = rest.split("[reactants.r1]")
     spec = load(write(head + orca + "\n[reactants.r1]" + tail))
@@ -579,3 +580,135 @@ def test_documented_orca_tables_load(write, fake_orca):
     assert spec.optimizer.kwargs["maxcore"] == 3000
     engine = DEFAULT_REGISTRY.engines["orca"].build(spec.engine.kwargs)
     assert dict(engine.level.options)["blocks"] == "%scf\nMaxIter 300\nend"
+
+
+# High level
+
+CCSD_T_TABLE = """
+[high_level]
+type = "pyscf"
+method = "CCSD(T)"
+basis = "cc-pVDZ"
+frozen_core = true
+"""
+
+
+def test_high_level_ccsd_t(write):
+    spec = load(
+        write(
+            PYSCF_INPUT.replace("[reactants.r1]", CCSD_T_TABLE + "\n[reactants.r1]", 1)
+        )
+    )
+    assert spec.high_level is not None
+    assert spec.high_level.type == "pyscf"
+    assert spec.high_level.kwargs["method"] == "CCSD(T)"
+    assert spec.high_level.kwargs["frozen_core"] is True
+    assert spec.engine.kwargs["frozen_core"] is False
+
+
+def test_no_high_level_table(write):
+    assert load(write(PYSCF_INPUT)).high_level is None
+
+
+def test_energy_only_method_as_low_level(write):
+    text = PYSCF_INPUT.replace('method = "B3LYP"', 'method = "CCSD(T)"')
+    error = only_error(load_errors(write, text), "engine.method")
+    assert "energies only" in error
+    assert "[high_level]" in error
+
+
+def test_error_in_high_level_table(write):
+    table = '\n[high_level]\ntype = "pyscf"\nmethod = "CCSD(T)"\n'
+    text = PYSCF_INPUT.replace("[reactants.r1]", table + "\n[reactants.r1]", 1)
+    error = only_error(load_errors(write, text), "high_level.basis")
+    assert "missing required key" in error
+
+
+def test_unknown_high_level_type(write):
+    table = '\n[high_level]\ntype = "nope"\n'
+    text = PYSCF_INPUT.replace("[reactants.r1]", table + "\n[reactants.r1]", 1)
+    only_error(load_errors(write, text), "high_level.type")
+
+
+def with_high_level(rates):
+    text = PYSCF_INPUT.replace("[reactants.r1]", CCSD_T_TABLE + "\n[reactants.r1]", 1)
+    return text.replace("[[rates]]\nT = 300\n", rates)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("2", 2), ("0", 0), ("[0.2, -0.3]", (0.2, -0.3)), ("[1, 2]", (1.0, 2.0))],
+)
+def test_high_level_points_values(write, value, expected):
+    rates = f'[[rates]]\nT = 300\ntheory = "cvt"\nhigh_level_points = {value}\n'
+    (job,) = load(write(with_high_level(rates))).rates
+    assert job.high_level_points == expected
+    assert job.ispe_range is None
+
+
+def test_ispe_range_value(write):
+    rates = '[[rates]]\nT = 300\ntheory = "cvt"\nispe_range = 0.8\n'
+    (job,) = load(write(with_high_level(rates))).rates
+    assert job.ispe_range == 0.8
+    assert job.high_level_points is None
+
+
+def test_points_without_high_level(write):
+    rates = '[[rates]]\nT = 300\ntheory = "cvt"\nhigh_level_points = 2\n'
+    error = only_error(
+        load_errors(write, with_rates(rates)), "rates[0].high_level_points"
+    )
+    assert "[high_level]" in error
+
+
+def test_range_without_high_level(write):
+    rates = '[[rates]]\nT = 300\ntheory = "cvt"\nispe_range = 0.8\n'
+    only_error(load_errors(write, with_rates(rates)), "rates[0].ispe_range")
+
+
+def test_no_missing_table_error_when_the_table_is_invalid(write):
+    table = '\n[high_level]\ntype = "pyscf"\nmethod = "CCSD(T)"\n'
+    text = PYSCF_INPUT.replace("[reactants.r1]", table + "\n[reactants.r1]", 1)
+    text = text.replace(
+        "[[rates]]\nT = 300\n",
+        '[[rates]]\nT = 300\ntheory = "cvt"\nhigh_level_points = 2\n',
+    )
+    errors = load_errors(write, text)
+    only_error(errors, "high_level.basis")
+
+
+def test_points_in_a_job_without_a_path(write):
+    rates = '[[rates]]\nT = 300\ntunneling = "eckart"\nhigh_level_points = 2\n'
+    only_error(load_errors(write, with_high_level(rates)), "rates[0].high_level_points")
+
+
+def test_invalid_ispe_range(write):
+    rates = '[[rates]]\nT = 300\ntheory = "cvt"\nispe_range = 0\n'
+    error = only_error(
+        load_errors(write, with_high_level(rates)), "rates[0].ispe_range"
+    )
+    assert "> 0" in error
+
+
+def test_zero_s_value(write):
+    rates = '[[rates]]\nT = 300\ntheory = "cvt"\nhigh_level_points = [0.2, 0.0]\n'
+    error = only_error(
+        load_errors(write, with_high_level(rates)), "rates[0].high_level_points[1]"
+    )
+    assert "non-zero" in error
+
+
+@pytest.mark.parametrize("value", ["-1", '"two"', "[]", "1.5", "true", '["a"]'])
+def test_invalid_points(write, value):
+    rates = f'[[rates]]\nT = 300\ntheory = "cvt"\nhigh_level_points = {value}\n'
+    only_error(load_errors(write, with_high_level(rates)), "rates[0].high_level_points")
+
+
+def test_documented_high_level_table_loads(write):
+    example, _, _, high_level = toml_blocks(DOCS / "docs/user/inputfile.md")
+    assert "[high_level]" in high_level
+    head, rest = example.split("[engine]")
+    _, tail = rest.split("[optimizer]")
+    spec = load(write(head + high_level + "\n[optimizer]" + tail))
+    assert spec.high_level is not None
+    assert spec.high_level.kwargs["method"] == "CCSD(T)"

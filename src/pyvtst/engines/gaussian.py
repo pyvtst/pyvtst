@@ -10,11 +10,18 @@ import numpy.typing as npt
 
 from pyvtst.core.level import LevelOfTheory
 from pyvtst.core.molecule import Molecule
-from pyvtst.ports.engine import Engine, EngineResult
+from pyvtst.ports.engine import Derivatives, Engine, EngineResult, check_derivatives
 from pyvtst.ports.errors import EngineError
 from pyvtst.programs import gaussian
 
 FloatArray = npt.NDArray[np.float64]
+
+# The Gaussian job and the job-directory title for each derivative level.
+_JOBS: dict[Derivatives, tuple[str, str]] = {
+    "energy": (gaussian.SP_JOB, "sp"),
+    "gradient": (gaussian.FORCE_JOB, "force"),
+    "hessian": (gaussian.FREQ_JOB, "freq"),
+}
 
 
 class GaussianEngine(Engine):
@@ -48,10 +55,13 @@ class GaussianEngine(Engine):
     :attr:`level`. Gaussian runs with the caller's environment, so
     ``GAUSS_SCRDIR`` and the rest of a ``g16.profile`` setup apply.
 
-    Each call runs one job: a ``Force`` job for the energy and gradient, and a
-    ``Freq`` job when the Hessian is asked for. Wrap the engine in
-    :class:`~pyvtst.engines.CachedEngine` (as :class:`pyvtst.Reaction` does)
-    so a ``Freq`` job also serves later energy and gradient requests.
+    Each :meth:`compute` call runs one job: an ``SP`` (single-point) job for
+    ``derivatives="energy"``, a ``Force`` job for ``"gradient"`` and a ``Freq``
+    job for ``"hessian"``. A single point computes no gradient, so methods
+    without analytic gradients, such as ``CCSD(T)``, work for energies. Wrap
+    the engine in :class:`~pyvtst.engines.CachedEngine` (as
+    :class:`pyvtst.Reaction` does) so a ``Force`` or ``Freq`` job also serves
+    later energy requests, and a ``Freq`` job later gradient requests.
     """
 
     def __init__(
@@ -96,11 +106,24 @@ class GaussianEngine(Engine):
     def level(self) -> LevelOfTheory:
         return self._level
 
-    def compute(self, mol: Molecule, *, hessian: bool) -> EngineResult:
+    def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
+        job, title = _JOBS[check_derivatives(derivatives)]
+        fchk, context = self._run(mol, job, title)
+        try:
+            energy, gradient, full = gaussian.fchk_results(fchk, mol, derivatives)
+        except ValueError as exc:
+            raise EngineError(f"{context}: {gaussian.FCHK_NAME}: {exc}") from None
+        return EngineResult(energy, gradient, full)
+
+    def _run(self, mol: Molecule, job: str, title: str) -> tuple[gaussian.Fchk, str]:
+        """Run one Gaussian job; return its formatted checkpoint and a context
+        string for error messages.
+
+        Raises:
+            EngineError: The job failed or wrote no formatted checkpoint.
+        """
         level = self._level
         options = dict(level.options)
-        job = gaussian.FREQ_JOB if hessian else gaussian.FORCE_JOB
-        title = "freq" if hessian else "force"
         deck = gaussian.build_deck(
             mol,
             method=level.method,
@@ -118,10 +141,4 @@ class GaussianEngine(Engine):
             raise EngineError(result.describe(f"{context}: {result.failure}"))
         if result.fchk is None:
             raise EngineError(result.describe(f"{context}: {result.fchk_failure}"))
-        try:
-            energy, gradient, full = gaussian.fchk_results(
-                result.fchk, mol, hessian=hessian
-            )
-        except ValueError as exc:
-            raise EngineError(f"{context}: {gaussian.FCHK_NAME}: {exc}") from None
-        return EngineResult(energy, gradient, full)
+        return result.fchk, context

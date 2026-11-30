@@ -37,6 +37,7 @@ import numpy.typing as npt
 
 from pyvtst.core.elements import element, formula
 from pyvtst.core.molecule import Molecule
+from pyvtst.ports.engine import Derivatives
 from pyvtst.programs import process
 from pyvtst.programs.process import find_executable as find_executable
 from pyvtst.programs.process import job_name as job_name
@@ -62,6 +63,7 @@ RESERVED_KEYWORDS = (
     "Symmetry",
 )
 
+SP_JOB = "SP"
 FORCE_JOB = "Force"
 FREQ_JOB = "Freq=NoRaman"
 
@@ -328,16 +330,16 @@ def fchk_coordinates(fchk: Fchk, mol: Molecule) -> FloatArray:
     return _shaped(fchk.array("Current cartesian coordinates"), (mol.n_atoms, 3))
 
 
-def fchk_results(
-    fchk: Fchk, mol: Molecule, *, hessian: bool
-) -> tuple[float, FloatArray, FloatArray | None]:
-    """Energy, gradient and (when ``hessian``) the full Cartesian Hessian.
+def fchk_energy(fchk: Fchk, mol: Molecule) -> float:
+    """The total energy of a run at ``mol``'s geometry, from any job type.
 
-    The geometry must match ``mol``'s to :data:`COORDINATE_TOLERANCE`.
+    ``Total Energy`` is the energy of the highest method of the route, so it is
+    also the energy of a single-point job, which writes no gradient. The
+    geometry must match ``mol``'s to :data:`COORDINATE_TOLERANCE`.
 
     Raises:
-        ValueError: An entry is missing or has the wrong size, or the atoms or
-            the geometry differ from ``mol``'s.
+        ValueError: An entry is missing, or the atoms or the geometry differ
+            from ``mol``'s.
     """
     coords = fchk_coordinates(fchk, mol)
     deviation = float(np.max(np.abs(coords - mol.coords)))
@@ -346,9 +348,26 @@ def fchk_results(
             f"the geometry differs from the input by up to {deviation:.3g} bohr "
             "(was the molecule reoriented?)"
         )
-    energy = fchk.scalar("Total Energy")
+    return fchk.scalar("Total Energy")
+
+
+def fchk_results(
+    fchk: Fchk, mol: Molecule, derivatives: Derivatives
+) -> tuple[float, FloatArray | None, FloatArray | None]:
+    """Energy, and the gradient and full Cartesian Hessian up to ``derivatives``.
+
+    Parts above ``derivatives`` are ``None``. The geometry must match
+    ``mol``'s to :data:`COORDINATE_TOLERANCE`.
+
+    Raises:
+        ValueError: An entry is missing or has the wrong size, or the atoms or
+            the geometry differ from ``mol``'s.
+    """
+    energy = fchk_energy(fchk, mol)
+    if derivatives == "energy":
+        return energy, None, None
     gradient = _shaped(fchk.array("Cartesian Gradient"), (mol.n_atoms, 3))
-    if not hessian:
+    if derivatives == "gradient":
         return energy, gradient, None
     n = 3 * mol.n_atoms
     lower = _shaped(fchk.array("Cartesian Force Constants"), (n * (n + 1) // 2,))
