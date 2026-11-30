@@ -116,7 +116,7 @@ of the Python class.
 
 | `type` | Required | Optional |
 |---|---|---|
-| engine `"pyscf"` | `method`, `basis` | `reference`, `hessian`, `fd_step`, `conv_tol`, `grid_level`, `max_cycle`, `max_memory_mb`, `verbose` |
+| engine `"pyscf"` | `method`, `basis` | `reference`, `hessian`, `fd_step`, `conv_tol`, `grid_level`, `max_cycle`, `max_memory_mb`, `frozen_core`, `verbose` |
 | engine `"gaussian"` | `method`, `basis` | `keywords`, `reference`, `nprocs`, `memory`, `executable`, `formchk`, `workdir`, `timeout`, `verbose` |
 | engine `"orca"` | `method` | `basis`, `keywords`, `blocks`, `reference`, `hessian`, `nprocs`, `maxcore`, `executable`, `workdir`, `timeout`, `verbose` |
 | optimizer `"geometric"` | | `convergence`, `max_iterations`, `coordsys`, `workdir`, `verbose` |
@@ -174,6 +174,27 @@ convergence = "verytight"
 An unset `executable` is looked up as described in
 [Engines](engines.md#orca).
 
+### `[high_level]`
+
+An optional table for [dual-level calculations](dual-level.md). It takes the
+same `type` and options as `[engine]`, and the same engine types. It gives the
+engine that computes the high-level energies. A method that gives energies
+only, such as `"CCSD(T)"` with `type = "pyscf"`, is accepted here and not in
+`[engine]`. A job that needs a path needs `[products.p1]`, … too.
+
+```toml
+[engine]
+type = "pyscf"
+method = "B3LYP"
+basis = "def2-SVP"
+
+[high_level]
+type = "pyscf"
+method = "CCSD(T)"
+basis = "cc-pVDZ"
+frozen_core = true
+```
+
 ### `[mep]`
 
 The options of `Reaction.compute_mep()`: `s_min`, `s_max`, `ds` (bohr),
@@ -193,6 +214,8 @@ The path is computed when `[mep]` is present or a job needs one (CVT, ICVT,
 | `theory` | string | `"tst"` | `"tst"`, `"cvt"`, `"icvt"` or `"muvt"` |
 | `tunneling` | string | `"none"` | `"none"`, `"wigner"`, `"eckart"`, `"zct"` or `"sct"` |
 | `arrhenius` | string | `"none"` | Fit k(T) to `"arrhenius"` or `"modified"` ([Arrhenius fits](arrhenius.md)); needs 2 or 3 distinct temperatures |
+| `high_level_points` | integer or array of numbers | 3 | With `[high_level]` and a job that needs a path: HL points on each side of the TS, or s values in bohr (non-zero) |
+| `ispe_range` | number > 0 | from the LL barrier | With `[high_level]` and a job that needs a path: range L of the ISPE coordinate, in bohr |
 
 ## Paths
 

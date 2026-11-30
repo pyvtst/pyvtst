@@ -46,7 +46,18 @@ Keyword options:
 | `grid_level` | `3` | DFT integration grid level |
 | `max_cycle` | `50` | Maximum SCF iterations |
 | `max_memory_mb` | `None` | Memory budget for PySCF; `None` uses PySCF's default |
+| `frozen_core` | `False` | Freeze the core orbitals in CCSD and CCSD(T) |
 | `verbose` | `False` | Print PySCF's output |
+
+`"CCSD"` and `"CCSD(T)"` are also methods. They give energies only, with a
+restricted or unrestricted reference by the rule above. Use them as the
+`high_level` engine of a [dual-level calculation](dual-level.md).
+`gradient()` and `hessian()` raise `ValueError` for them. `frozen_core=True`
+freezes the core orbitals that PySCF counts for each element.
+
+```python
+PySCFEngine("CCSD(T)", "cc-pVDZ", frozen_core=True).energy(hydroxyl)
+```
 
 PySCF keeps integrals in memory when they fit its budget, so keep it below the
 RAM you have. Set it once with the `PYSCF_MAX_MEMORY` environment variable,

@@ -11,8 +11,7 @@ with the reactants at z = -1 and the products at z = +1, and a cubic Hermite
 spline in z interpolates it. The corrected path energy is E_LL(s) + ΔV(z(s)).
 
 Method: Y.-Y. Chuang, J. C. Corchado and D. G. Truhlar, J. Phys. Chem. A 103,
-1140 (1999). s0 and L follow ``get_s0_L`` of Pilgrim 1.0 (D. Ferro-Costas
-et al., MIT license), and the spline slopes follow its ``Spline`` class.
+1140 (1999).
 """
 
 from __future__ import annotations
@@ -105,8 +104,8 @@ def select_points(path: ReactionPath, points: object) -> tuple[int, ...]:
     ``points`` is a count n (n targets on each side, at s_end·k/n for
     k = 1..n, where s_end is the last s on that side) or a sequence of s
     values in bohr. Each target snaps to the nearest path point other than
-    the transition state, the one with the smaller |s| on a tie; targets that
-    snap to the same point give one index.
+    the transition state, the one with the smaller ``abs(s)`` on a tie; targets
+    that snap to the same point give one index.
 
     Raises:
         TypeError, ValueError: see :func:`check_points`; also an s value
@@ -160,8 +159,8 @@ def ispe_range(
     imaginary frequency in cm⁻¹ before any scale factor, with μ = 1 amu:
 
         s_A0 = -√((V_TS - V_R)/(μω²)),  s_B0 = +√((V_TS - V_P)/(μω²))
-        s_A = -min(|s_A0|, 2 s_B0),     s_B = min(2 |s_A0|, s_B0)
-        s0 = (s_A + s_B)/2,             L = (|s_A| + s_B)/2
+        s_A = -min(abs(s_A0), 2 s_B0),     s_B = min(2 abs(s_A0), s_B0)
+        s0 = (s_A + s_B)/2,               L = (abs(s_A) + s_B)/2
 
     ``length``, when given, replaces L; s0 still comes from the rule.
 
@@ -214,7 +213,7 @@ def mapped_coordinate(s: npt.ArrayLike, s0: float, length: float) -> FloatArray:
 
 
 def hermite_slopes(z: npt.ArrayLike, y: npt.ArrayLike) -> FloatArray:
-    """Pilgrim's slopes: the mean of the two adjacent secants at an interior
+    """Hermite slopes: the mean of the two adjacent secants at an interior
     node, the one adjacent secant at an end node."""
     z_arr = np.asarray(z, dtype=np.float64)
     y_arr = np.asarray(y, dtype=np.float64)

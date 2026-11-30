@@ -18,6 +18,8 @@ PyVTST computes thermal rate constants for gas-phase chemical reactions from
 conventional and variational transition state theory: TST, and canonical,
 improved canonical and microcanonical variational TST (CVT, ICVT and µVT),
 with Wigner, Eckart, zero-curvature and small-curvature tunneling corrections.
+An optional high-level engine, such as CCSD(T), corrects the barrier and the
+path energies with interpolated single-point energies (dual-level ISPE).
 It optimizes the stationary points, traces the minimum-energy path and
 evaluates the rate constants from energies, gradients and Hessians computed
 with PySCF.
@@ -66,8 +68,8 @@ print(result.table())
 `theory` is `"tst"` or `"cvt"`; `tunneling` is `None`, `"wigner"`, `"eckart"`,
 `"zct"` or `"sct"`. Geometries are in bohr. The
 [user guide](https://github.com/pyvtst/pyvtst/blob/main/docs/user/index.md) covers
-molecules, engines, caching, reaction paths, variational TST, tunneling and
-frequency scale factors.
+molecules, engines, caching, reaction paths, variational TST, tunneling,
+frequency scale factors and dual-level calculations.
 
 ### Input files
 

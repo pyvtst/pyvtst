@@ -13,11 +13,12 @@ import os
 import re
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
 from pyvtst.core.arrhenius import MODELS, check_count
+from pyvtst.core.dual_level import check_points, check_range
 from pyvtst.core.internals import Internal, validate_internals
 from pyvtst.core.mep import COORDINATES, METHODS
 from pyvtst.core.molecule import Molecule
@@ -108,12 +109,16 @@ class RateJob:
     """One ``[[rates]]`` job.
 
     ``arrhenius`` is the Arrhenius fit model, or ``None`` for no fit.
+    ``high_level_points`` and ``ispe_range`` are the dual-level arguments of
+    :meth:`pyvtst.Reaction.rates`, or ``None`` for its defaults.
     """
 
     T: tuple[float, ...]
     theory: str
     tunneling: str | None
     arrhenius: str | None = None
+    high_level_points: int | tuple[float, ...] | None = None
+    ispe_range: float | None = None
 
     @property
     def needs_path(self) -> bool:
@@ -135,6 +140,7 @@ class InputSpec:
         products: Product molecules, or ``None``.
         engine: The selected engine.
         optimizer: The selected optimizer, or ``None`` for the default.
+        high_level: The selected high-level engine, or ``None``.
         mep: The ``[mep]`` settings, or ``None`` when the section is absent.
         rates: The rate jobs, in file order.
     """
@@ -151,6 +157,7 @@ class InputSpec:
     optimizer: AdapterSpec | None
     mep: MEPSpec | None
     rates: tuple[RateJob, ...]
+    high_level: AdapterSpec | None = None
 
     @property
     def needs_path(self) -> bool:
@@ -166,6 +173,7 @@ TOP_FIELDS = (
     Field("ts", "table", required=True),
     Field("products", "any"),
     Field("engine", "table", required=True),
+    Field("high_level", "table"),
     Field("optimizer", "table"),
     Field("mep", "table"),
     Field("rates", "any", required=True),
@@ -202,6 +210,8 @@ RATE_FIELDS = (
         choices=("none", *(t for t in TUNNELING if t is not None)),
     ),
     Field("arrhenius", "str", default="none", choices=("none", *MODELS)),
+    Field("high_level_points", "any"),
+    Field("ispe_range", "float"),
 )
 
 T_RANGE_FIELDS = (
@@ -426,7 +436,14 @@ def _input(
 
     engine = None
     if "engine" in top:
-        engine = _adapter(ctx, top["engine"], "engine", registry.engines)
+        engine = _adapter(
+            ctx, top["engine"], "engine", registry.engines, energy_only=False
+        )
+    high_level = None
+    if top.get("high_level") is not None:
+        high_level = _adapter(
+            ctx, top["high_level"], "high_level", registry.engines, energy_only=True
+        )
     optimizer = None
     if top.get("optimizer") is not None:
         optimizer = _adapter(ctx, top["optimizer"], "optimizer", registry.optimizers)
@@ -443,7 +460,7 @@ def _input(
         mep = _mep(ctx, top["mep"], ts)
     rates = None
     if "rates" in top:
-        rates = _rate_jobs(ctx, top["rates"])
+        rates = _rate_jobs(ctx, top["rates"], "high_level" in data)
 
     if reactants is not None and all(m is not None for m in reactants):
         reacts = tuple(m for m in reactants if m is not None)
@@ -460,6 +477,7 @@ def _input(
         or engine is None
         or rates is None
         or (top.get("optimizer") is not None and optimizer is None)
+        or (top.get("high_level") is not None and high_level is None)
         or (top.get("mep") is not None and mep is None)
     ):
         return None
@@ -478,6 +496,7 @@ def _input(
         optimizer=optimizer,
         mep=mep,
         rates=rates,
+        high_level=high_level,
     )
 
 
@@ -698,8 +717,14 @@ def _adapter(
     data: dict[str, Any],
     path: str,
     entries: Mapping[str, AdapterEntry],
+    *,
+    energy_only: bool = True,
 ) -> AdapterSpec | None:
-    kind = path  # "engine" or "optimizer"
+    """Validate an adapter table.
+
+    With ``energy_only`` false, a method that gives energies only is an error.
+    """
+    kind = "engine" if path == "high_level" else path  # "engine" or "optimizer"
     registered = ", ".join(repr(k) for k in sorted(entries))
     if "type" not in data:
         ctx.error(_key(path, "type"), f"missing required key (one of {registered})")
@@ -719,6 +744,18 @@ def _adapter(
     n_errors = len(ctx.errors)
     values = _read_fields(ctx, options, entry.fields, path)
     if len(ctx.errors) > n_errors:
+        return None
+    method = values.get("method")
+    if (
+        not energy_only
+        and isinstance(method, str)
+        and method.strip().lower() in entry.energy_only
+    ):
+        ctx.error(
+            _key(path, "method"),
+            f"method {method!r} gives energies only and cannot drive the "
+            "optimizer or the path; use it in [high_level]",
+        )
         return None
     for key in entry.path_keys:
         if values.get(key) is not None:
@@ -803,7 +840,9 @@ def _mep(ctx: _Context, data: dict[str, Any], ts: Molecule | None) -> MEPSpec | 
     return MEPSpec(s_min, s_max, ds, method, every, coordinates, internals)
 
 
-def _rate_jobs(ctx: _Context, value: object) -> tuple[RateJob, ...] | None:
+def _rate_jobs(
+    ctx: _Context, value: object, has_high_level: bool = False
+) -> tuple[RateJob, ...] | None:
     items = _tables(ctx, value, "rates")
     if items is None:
         return None
@@ -827,8 +866,78 @@ def _rate_jobs(ctx: _Context, value: object) -> tuple[RateJob, ...] | None:
             except ValueError as exc:
                 ctx.error(_key(path, "arrhenius"), str(exc))
                 continue
-        jobs.append(RateJob(temps, values["theory"], tunneling, model))
+        job = RateJob(temps, values["theory"], tunneling, model)
+        points, length = _dual_level_options(ctx, values, path, job, has_high_level)
+        if len(ctx.errors) > n_errors:
+            continue
+        jobs.append(replace(job, high_level_points=points, ispe_range=length))
     return tuple(jobs) if len(jobs) == len(items) else None
+
+
+def _dual_level_options(
+    ctx: _Context,
+    values: Mapping[str, Any],
+    path: str,
+    job: RateJob,
+    has_high_level: bool,
+) -> tuple[int | tuple[float, ...] | None, float | None]:
+    """Check a job's `high_level_points` and `ispe_range`; report errors."""
+    points = values["high_level_points"]
+    length = values["ispe_range"]
+    points_path = _key(path, "high_level_points")
+    length_path = _key(path, "ispe_range")
+    checked: int | tuple[float, ...] | None = None
+    if points is not None:
+        checked = _points(ctx, points, points_path)
+    if length is not None:
+        try:
+            check_range(length)
+        except ValueError as exc:
+            ctx.error(length_path, str(exc).partition(": ")[2])
+    for given, where in ((points, points_path), (length, length_path)):
+        if given is None:
+            continue
+        if not has_high_level:
+            ctx.error(where, "needs a [high_level] table, which is missing")
+        elif not job.needs_path:
+            ctx.error(
+                where,
+                'is used only by a job that needs a path: theory "cvt", '
+                '"icvt" or "muvt" or tunneling "zct" or "sct"',
+            )
+    return checked, length
+
+
+def _points(ctx: _Context, value: object, path: str) -> int | tuple[float, ...] | None:
+    """`high_level_points` as a count or a tuple of s values; ``None`` if invalid."""
+    if isinstance(value, list):
+        if not value:
+            ctx.error(path, "expected at least one s value")
+            return None
+        s_values: list[float] = []
+        for i, item in enumerate(value):
+            s = _number(item)
+            if s is None:
+                ctx.error(
+                    f"{path}[{i}]", f"expected a number, found {_toml_type(item)}"
+                )
+            elif not math.isfinite(s) or s == 0.0:
+                ctx.error(f"{path}[{i}]", f"the s values must be non-zero, got {s:g}")
+            else:
+                s_values.append(s)
+        return tuple(s_values) if len(s_values) == len(value) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        ctx.error(
+            path,
+            f"expected an integer or an array of s values, found {_toml_type(value)}",
+        )
+        return None
+    try:
+        check_points(value)
+        return value
+    except ValueError as exc:
+        ctx.error(path, str(exc).partition(": ")[2])
+        return None
 
 
 _T_FORMS = "a number, an array of numbers or a table { start, stop, step }"

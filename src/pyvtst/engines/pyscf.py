@@ -20,7 +20,7 @@ Reference = Literal["auto", "restricted", "unrestricted"]
 HessianMode = Literal["auto", "analytic", "fd"]
 
 # Coupled-cluster methods: energies only, through a single point.
-_COUPLED_CLUSTER = {"ccsd": False, "ccsd(t)": True}  # name -> with triples
+COUPLED_CLUSTER = {"ccsd": False, "ccsd(t)": True}  # name -> with triples
 
 
 def _import_pyscf() -> Any:
@@ -91,10 +91,10 @@ class PySCFEngine(Engine):
     ) -> None:
         self._pyscf = _import_pyscf()
         name = method.strip().lower()
-        self._triples = _COUPLED_CLUSTER.get(name, False)
+        self._triples = COUPLED_CLUSTER.get(name, False)
         if name in ("hf", "mp2"):
             self._kind = name
-        elif name in _COUPLED_CLUSTER:
+        elif name in COUPLED_CLUSTER:
             self._kind = "cc"
         else:
             try:
