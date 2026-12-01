@@ -17,6 +17,8 @@ jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    # A program that does not stop on timeout must not hold a runner for hours.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
