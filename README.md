@@ -23,7 +23,9 @@ path energies with interpolated single-point energies (dual-level ISPE).
 It optimizes the stationary points, traces the minimum-energy path and
 evaluates the rate constants from energies, gradients and Hessians computed
 with PySCF, Gaussian 16 or ORCA 6. It fits the rate constants to the Arrhenius
-and modified Arrhenius forms.
+and modified Arrhenius forms. For a reaction with several channels from the
+same reactants, `MultiChannelReaction` gives the total rate constant and the
+branching ratios.
 
 > **Status: pre-alpha.** The API may change between releases.
 
@@ -70,8 +72,9 @@ print(result.table())
 `"wigner"`, `"eckart"`, `"zct"` or `"sct"`. `Molecule` reads geometries in
 ångström. The
 [user guide](https://github.com/pyvtst/pyvtst/blob/main/docs/user/index.md) covers
-molecules, engines, caching, reaction paths, variational TST, tunneling,
-frequency scale factors, dual-level calculations and Arrhenius fits.
+molecules (with symmetry numbers and `optical_isomers`), engines, caching,
+reaction paths, variational TST, tunneling, frequency scale factors,
+dual-level calculations, Arrhenius fits and reactions with several channels.
 
 ### Input files
 
