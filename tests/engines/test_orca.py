@@ -14,6 +14,7 @@ from pyvtst.ports import Engine, EngineError
 from pyvtst.stores import MemoryStore
 from tests.fakes.gaussian import tilted_h3
 from tests.fakes.leps import LEPSEngine
+from tests.fakes.program import python_program
 from tests.test_reaction import mep_reaction
 
 
@@ -377,27 +378,22 @@ def test_not_orca(engine, monkeypatch):
 
 
 def test_missing_result_file(fake_orca, tmp_path):
-    silent = tmp_path / "orca"
-    silent.write_text(
-        f"#!{sys.executable}\n"
-        "print('Program Version 6.0.1')\n"
-        "print('****ORCA TERMINATED NORMALLY****')\n"
+    silent = python_program(
+        tmp_path / "orca",
+        "print('Program Version 6.0.1')\nprint('****ORCA TERMINATED NORMALLY****')",
     )
-    silent.chmod(0o755)
     engine = OrcaEngine("HF", "3-21G", executable=silent)
     with pytest.raises(EngineError, match=r"wrote no job\.engrad, job\.hess"):
         engine.hessian(tilted_h3())
 
 
 def test_unreadable_result_file(fake_orca, tmp_path):
-    broken = tmp_path / "orca"
-    broken.write_text(
-        f"#!{sys.executable}\n"
+    broken = python_program(
+        tmp_path / "orca",
         "open('job.engrad', 'w').write('# nothing\\n')\n"
         "print('Program Version 6.0.1')\n"
-        "print('****ORCA TERMINATED NORMALLY****')\n"
+        "print('****ORCA TERMINATED NORMALLY****')",
     )
-    broken.chmod(0o755)
     engine = OrcaEngine("HF", "3-21G", executable=broken)
     with pytest.raises(EngineError, match=r"job\.engrad: too short"):
         engine.gradient(tilted_h3())

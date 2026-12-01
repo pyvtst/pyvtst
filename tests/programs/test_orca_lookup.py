@@ -1,16 +1,15 @@
 """ORCA lookup: argument, then environment variable, then PATH; links resolved."""
 
+from pathlib import Path
+
 import pytest
 
 from pyvtst.programs.orca import find_orca
+from tests.fakes.program import python_program
 
 
 def executable(directory, name):
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / name
-    path.write_text("#!/bin/sh\nexit 0\n")
-    path.chmod(0o755)
-    return path
+    return python_program(directory / name, "")
 
 
 @pytest.fixture
@@ -41,14 +40,14 @@ def test_argument_takes_precedence_over_environment_variable(clean_env, tmp_path
 def test_path_is_the_fallback(clean_env, tmp_path):
     on_path = executable(tmp_path / "path", "orca")
     clean_env.setenv("PATH", str(on_path.parent))
-    assert find_orca(None) == str(on_path)
+    assert Path(find_orca(None)) == on_path
 
 
 def test_empty_environment_variable_counts_as_unset(clean_env, tmp_path):
     on_path = executable(tmp_path / "path", "orca")
     clean_env.setenv("PATH", str(on_path.parent))
     clean_env.setenv("PYVTST_ORCA", "")
-    assert find_orca(None) == str(on_path)
+    assert Path(find_orca(None)) == on_path
 
 
 def test_broken_environment_variable_is_an_error(clean_env, tmp_path):
@@ -59,7 +58,7 @@ def test_broken_environment_variable_is_an_error(clean_env, tmp_path):
     with pytest.raises(FileNotFoundError) as info:
         find_orca(None)
     assert "PYVTST_ORCA" in str(info.value)
-    assert str(missing) in str(info.value)
+    assert repr(str(missing)) in str(info.value)
 
 
 def test_broken_argument_is_an_error_without_fallback(clean_env, tmp_path):

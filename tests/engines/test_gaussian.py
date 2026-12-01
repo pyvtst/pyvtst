@@ -13,6 +13,7 @@ from pyvtst.ports import Engine, EngineError
 from pyvtst.stores import MemoryStore
 from tests.fakes.gaussian import tilted_h3
 from tests.fakes.leps import LEPSEngine
+from tests.fakes.program import python_program
 from tests.test_reaction import mep_reaction
 
 
@@ -267,9 +268,9 @@ def test_reoriented_output(engine, monkeypatch):
 
 
 def test_formchk_failure(fake_gaussian, tmp_path):
-    broken = tmp_path / "formchk"
-    broken.write_text("#!/bin/sh\necho 'cannot open job.chk'\nexit 1\n")
-    broken.chmod(0o755)
+    broken = python_program(
+        tmp_path / "formchk", "print('cannot open job.chk')\nraise SystemExit(1)"
+    )
     engine = GaussianEngine("HF", "3-21G", formchk=broken)
     with pytest.raises(EngineError, match=r"formchk failed: cannot open job\.chk"):
         engine.energy(tilted_h3())

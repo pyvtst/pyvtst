@@ -1,6 +1,6 @@
 """Stand-ins for Gaussian 16 and formchk, backed by the analytic LEPS surface.
 
-:func:`install` writes two executable scripts, ``g16`` and ``formchk``, that
+:func:`install` writes two executable programs, ``g16`` and ``formchk``, that
 run :func:`g16_main` and :func:`formchk_main` with the current interpreter.
 
 Fake ``g16 job.gjf`` reads the deck, evaluates the LEPS surface at its
@@ -26,11 +26,12 @@ import json
 import math
 import os
 import re
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from tests.fakes.program import python_program
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,22 +70,18 @@ class FakeGaussian:
 
 
 def install(directory: Path) -> FakeGaussian:
-    """Write executable fake ``g16`` and ``formchk`` scripts into ``directory``."""
+    """Write executable fake ``g16`` and ``formchk`` programs into ``directory``."""
     directory.mkdir(parents=True, exist_ok=True)
     calls = directory / "calls.jsonl"
     paths = []
     for name, func in (("g16", "g16_main"), ("formchk", "formchk_main")):
-        path = directory / name
-        path.write_text(
-            f"#!{sys.executable}\n"
+        source = (
             "import sys\n"
             f"sys.path.insert(0, {str(ROOT)!r})\n"
             f"from tests.fakes.gaussian import {func}\n"
-            f"sys.exit({func}(sys.argv[1:], {str(calls)!r}))\n",
-            encoding="utf-8",
+            f"sys.exit({func}(sys.argv[1:], {str(calls)!r}))"
         )
-        path.chmod(0o755)
-        paths.append(path)
+        paths.append(python_program(directory / name, source))
     return FakeGaussian(paths[0], paths[1], calls)
 
 

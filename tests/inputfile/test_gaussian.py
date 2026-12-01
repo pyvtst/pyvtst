@@ -1,5 +1,7 @@
 """Gaussian engine and optimizer in input files, run against the fake programs."""
 
+from pathlib import Path
+
 import pytest
 
 from pyvtst import RateResult
@@ -74,10 +76,11 @@ def test_both_adapters_build_from_validated_options(write, fake_gaussian):
 
 
 def test_optimizer_takes_the_engine_run_settings(write, tmp_path):
+    # An absolute path on all platforms; "/opt/..." has no drive on Windows.
+    formchk = (tmp_path / "opt" / "g16" / "formchk").as_posix()
     text = GAUSSIAN_INPUT.replace(
         "nprocs = 4\n",
-        'nprocs = 4\nmemory = "8GB"\nexecutable = "bin/g16"\n'
-        'formchk = "/opt/g16/formchk"\n',
+        f'nprocs = 4\nmemory = "8GB"\nexecutable = "bin/g16"\nformchk = "{formchk}"\n',
     )
     spec = load(write(text))
     assert spec.optimizer is not None
@@ -85,7 +88,7 @@ def test_optimizer_takes_the_engine_run_settings(write, tmp_path):
     assert options["nprocs"] == 4
     assert options["memory"] == "8GB"
     assert options["executable"] == str(tmp_path.resolve() / "bin" / "g16")
-    assert options["formchk"] == "/opt/g16/formchk"
+    assert options["formchk"] == str(Path(formchk))
     assert spec.engine.kwargs["executable"] == options["executable"]
 
 
