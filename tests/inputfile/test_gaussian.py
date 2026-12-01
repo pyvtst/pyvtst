@@ -2,6 +2,7 @@
 
 import pytest
 
+from pyvtst import RateResult
 from pyvtst.engines import GaussianEngine
 from pyvtst.inputfile import DEFAULT_REGISTRY, InputError, load, run
 from pyvtst.optimizers import GaussianOptimizer
@@ -131,6 +132,7 @@ def test_engine_keys_are_not_optimizer_keys(write):
 def test_complete_run(write, fake_gaussian, tmp_path):
     report = tmp_path / "h3.out"
     (result,) = run(write(GAUSSIAN_INPUT), output=report)
+    assert isinstance(result, RateResult)
     assert result.theory == "cvt"
     assert report.is_file()
     assert "H2 + H with Gaussian" in report.read_text()

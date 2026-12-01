@@ -5,12 +5,28 @@ from __future__ import annotations
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
-from pyvtst.core.arrhenius import ArrheniusFit
+from pyvtst.channels import MultiChannelReaction, MultiChannelResult
+from pyvtst.core.arrhenius import ArrheniusFit, MultiArrheniusFit
 from pyvtst.core.mep import ReactionPath
 from pyvtst.inputfile.registry import Registry
-from pyvtst.inputfile.schema import InputSpec
+from pyvtst.inputfile.schema import InputSpec, RateJob
+from pyvtst.ports import Engine, Optimizer
 from pyvtst.reaction import RateResult, Reaction, StationaryPoints
+from pyvtst.stores import open_store
+
+
+@dataclass(frozen=True)
+class ChannelFits:
+    """The Arrhenius fits of a job of a file with channels.
+
+    Each field is the fit, the fit's error message, or ``None`` when the job
+    asks for no fit.
+    """
+
+    total: ArrheniusFit | str | None
+    channels: MultiArrheniusFit | str | None
 
 
 @dataclass
@@ -23,9 +39,16 @@ class RunLog:
         started: When the run started, local time.
         points: The stationary points, once optimized.
         path: The reaction path, once computed (when the run needs one).
-        results: One rate result per finished job, in file order.
+        channel_points: For a file with channels, the stationary points of
+            each channel, once optimized.
+        channel_paths: For a file with channels, the reaction path of each
+            channel that needs one, once computed.
+        results: One rate result per finished job, in file order: a
+            ``RateResult``, or a ``MultiChannelResult`` for a file with
+            channels.
         fits: One entry per finished job: its Arrhenius fit, the fit's error
-            message, or ``None`` when the job asks for no fit.
+            message, or ``None`` when the job asks for no fit; for a file with
+            channels, a :class:`ChannelFits`.
         warnings: The text of every warning issued during the run.
         exception: The exception that stopped the run, or ``None``.
     """
@@ -35,8 +58,10 @@ class RunLog:
     started: datetime
     points: StationaryPoints | None = None
     path: ReactionPath | None = None
-    results: list[RateResult] = field(default_factory=list)
-    fits: list[ArrheniusFit | str | None] = field(default_factory=list)
+    channel_points: dict[str, StationaryPoints] = field(default_factory=dict)
+    channel_paths: dict[str, ReactionPath] = field(default_factory=dict)
+    results: list[RateResult | MultiChannelResult] = field(default_factory=list)
+    fits: list[ArrheniusFit | str | ChannelFits | None] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     exception: BaseException | None = None
 
@@ -69,6 +94,10 @@ def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
         high_level = registry.engines[spec.high_level.type].build(
             spec.high_level.kwargs
         )
+    if spec.channels is not None:
+        _channel_steps(spec, engine, optimizer, high_level, log)
+        return
+    assert spec.ts is not None  # the loader gives [ts] or [channels]
     rxn = Reaction(
         spec.reactants,
         spec.ts,
@@ -95,6 +124,81 @@ def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
         )
         log.results.append(result)
         log.fits.append(_fit(result, job.arrhenius))
+
+
+def _channel_steps(
+    spec: InputSpec,
+    engine: Engine,
+    optimizer: Optimizer | None,
+    high_level: Engine | None,
+    log: RunLog,
+) -> None:
+    """Run a file with channels: one Reaction per channel on one store."""
+    assert spec.channels is not None
+    store = open_store(spec.store)
+    system = MultiChannelReaction()
+    for channel in spec.channels:
+        system.add_channel(
+            channel.name,
+            Reaction(
+                spec.reactants,
+                channel.ts,
+                engine,
+                products=channel.products,
+                optimizer=optimizer,
+                store=store,
+                freq_scale=spec.freq_scale,
+                high_level=high_level,
+            ),
+        )
+    for channel in spec.channels:
+        log.channel_points[channel.name] = system[channel.name].optimize()
+    for channel in spec.channels:
+        if spec.channel_needs_path(channel):
+            mep = spec.channel_mep(channel)
+            kwargs = {} if mep is None else mep.kwargs
+            log.channel_paths[channel.name] = system[channel.name].compute_mep(
+                **kwargs  # type: ignore[arg-type]
+            )
+    for job in spec.rates:
+        result = system.rates(
+            job.T,
+            job.theory,
+            job.tunneling,
+            high_level_points=job.high_level_points,
+            ispe_range=job.ispe_range,
+            overrides=_channel_overrides(job, log.channel_paths),
+        )
+        log.results.append(result)
+        log.fits.append(_channel_fits(result, job.arrhenius))
+
+
+def _channel_overrides(
+    job: RateJob, paths: dict[str, ReactionPath]
+) -> dict[str, dict[str, Any]]:
+    """The job's overrides, with the computed path of each channel that needs one."""
+    overrides: dict[str, dict[str, Any]] = job.overrides_dict
+    for name, path in paths.items():
+        if job.channel_needs_path(name):
+            overrides.setdefault(name, {})["path"] = path
+    return overrides
+
+
+def _channel_fits(result: MultiChannelResult, model: str | None) -> ChannelFits | None:
+    """Fit the total and each channel; keep each fit's error message."""
+    if model is None:
+        return None
+    total: ArrheniusFit | str
+    channels: MultiArrheniusFit | str
+    try:
+        total = result.fit_arrhenius(model)
+    except ValueError as exc:
+        total = str(exc)
+    try:
+        channels = result.fit_channels(model)
+    except ValueError as exc:
+        channels = str(exc)
+    return ChannelFits(total, channels)
 
 
 def _fit(result: RateResult, model: str | None) -> ArrheniusFit | str | None:

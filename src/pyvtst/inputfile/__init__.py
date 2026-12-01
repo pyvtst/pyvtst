@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import warnings
 
+from pyvtst.channels import MultiChannelResult
 from pyvtst.inputfile.build import execute
 from pyvtst.inputfile.registry import (
     DEFAULT_REGISTRY,
@@ -43,8 +44,11 @@ def run(
     path: str | os.PathLike[str],
     output: str | os.PathLike[str] | None = None,
     registry: Registry | None = None,
-) -> tuple[RateResult, ...]:
+) -> tuple[RateResult | MultiChannelResult, ...]:
     """Load an input file, run every rate job and return the results in order.
+
+    A file with ``[ts]`` gives a ``RateResult`` for each job, and a file with
+    ``[channels]`` a ``MultiChannelResult``.
 
     Args:
         path: The TOML input file.
