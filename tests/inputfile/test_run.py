@@ -6,6 +6,7 @@ import pytest
 from pyvtst import ArrheniusFit, Molecule, RateResult, Reaction
 from pyvtst.inputfile import load, run
 from pyvtst.inputfile.build import execute
+from pyvtst.io import from_zmatrix
 from pyvtst.ports import ConvergenceError
 from tests.inputfile.conftest import (
     H3_INPUT,
@@ -245,3 +246,19 @@ def test_jobs_share_high_level_energies(write):
     high.calls = 0
     run(write(dual_level_text(two), "two.toml"), registry=registry)
     assert high.calls == single
+
+
+def test_zmatrix_transition_state_gives_the_rates_of_its_coordinates(write, registry):
+    ts = from_zmatrix("H\nH 1 1.6\nH 2 1.9 1 180", mult=2, units="bohr")
+    xyz = "\n".join(
+        f"H {float(x)!r} {float(y)!r} {float(z)!r}" for x, y, z in ts.coords
+    )
+    zmatrix_text = H3_INPUT.replace(
+        'xyz = """\nH -1.6 0.0 0.0\nH  0.0 0.0 0.0\nH  1.9 0.0 0.0\n"""',
+        'zmatrix = """\nH\nH 1 1.6\nH 2 1.9 1 180\n"""',
+    )
+    xyz_text = H3_INPUT.replace("H -1.6 0.0 0.0\nH  0.0 0.0 0.0\nH  1.9 0.0 0.0", xyz)
+    assert zmatrix_text != H3_INPUT != xyz_text
+    (from_z,) = run(write(zmatrix_text, "z.toml"), registry=registry)
+    (from_xyz,) = run(write(xyz_text, "x.toml"), registry=registry)
+    np.testing.assert_array_equal(from_z.k, from_xyz.k)

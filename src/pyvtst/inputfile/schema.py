@@ -31,6 +31,7 @@ from pyvtst.inputfile.registry import (
     Registry,
 )
 from pyvtst.io.xyz import read_xyz
+from pyvtst.io.zmatrix import from_zmatrix
 from pyvtst.reaction import (
     PATH_TUNNELING,
     THEORIES,
@@ -246,6 +247,7 @@ MOLECULE_FIELDS = (
     Field("optical_isomers", "int", default=1),
     Field("masses", "floats"),
     Field("xyz", "str"),
+    Field("zmatrix", "str"),
     Field("file", "str"),
     Field("units", "str", default="angstrom", choices=("angstrom", "bohr")),
 )
@@ -771,18 +773,20 @@ def _molecule(
 ) -> Molecule | None:
     """Build one molecule table's molecule; ``None`` after reporting errors.
 
+    The geometry comes from exactly one of ``xyz``, ``zmatrix`` and ``file``.
     The name is ``name``, else the XYZ file's comment line, else
     ``default_name`` (or ``path``).
     """
     n_errors = len(ctx.errors)
     values = _read_fields(ctx, data, MOLECULE_FIELDS, path)
-    xyz, file = values.get("xyz"), values.get("file")
-    if ("xyz" in data) == ("file" in data):
-        ctx.error(path, "exactly one of 'xyz' and 'file' is required")
+    xyz, zmatrix, file = values.get("xyz"), values.get("zmatrix"), values.get("file")
+    if sum(key in data for key in ("xyz", "zmatrix", "file")) != 1:
+        ctx.error(path, "exactly one of 'xyz', 'zmatrix' and 'file' is required")
     elif "file" in data and "units" in data:
         ctx.error(
             _key(path, "units"),
-            "XYZ files are always in angstrom; 'units' applies only to inline 'xyz'",
+            "XYZ files are always in angstrom; "
+            "'units' applies only to inline 'xyz' and 'zmatrix'",
         )
     if len(ctx.errors) > n_errors:
         return None
@@ -816,6 +820,24 @@ def _molecule(
             keys = {**_MOLECULE_KEYS, "symbols": "xyz", "coords": "xyz"}
             ctx.keyed_error(path, exc, keys, fallback="xyz")
             return None
+
+    if zmatrix is not None:
+        try:
+            mol = from_zmatrix(
+                zmatrix,
+                name=name or default_name or path,
+                units=values["units"],
+                **common,
+            )
+        except ValueError as exc:
+            keys = {**_MOLECULE_KEYS, "symbols": "zmatrix", "coords": "zmatrix"}
+            ctx.keyed_error(path, exc, keys, fallback="zmatrix")
+            return None
+        if masses is None:
+            return mol
+        if not _mass_count(ctx, masses, mol.n_atoms, path):
+            return None
+        return mol.replace(masses=masses)
 
     resolved = ctx.resolve(cast(str, file))  # exactly one source, and not xyz
     if not resolved.is_file():

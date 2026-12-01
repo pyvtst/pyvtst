@@ -555,3 +555,17 @@ def test_dual_level_channel_report(write, leps, tmp_path):
     rates = report[report.index("RATE CONSTANTS") : report.index("WARNINGS")]
     assert rates.count("ISPE: s0 =") == 2
     assert "high-level energy" in report
+
+
+def test_channel_transition_state_from_a_zmatrix(write, registry):
+    text = HHD_INPUT.replace(
+        'xyz = """\nH -1.6 0.0 0.0\nH  0.0 0.0 0.0\nH  1.9 0.0 0.0\n"""',
+        'zmatrix = """\nH\nH 1 1.6\nH 2 1.9 1 180\n"""',
+    )
+    assert text != HHD_INPUT
+    spec = load(write(text, "hhd.toml"), registry)
+    assert spec.channels is not None
+    ts = spec.channels[0].ts
+    assert ts.symbols == ("H", "H", "H")
+    expected = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1.6], [0.0, 0.0, 3.5]])
+    np.testing.assert_allclose(ts.coords, expected, atol=1e-12)
