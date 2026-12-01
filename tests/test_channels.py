@@ -350,8 +350,10 @@ def test_dual_level_channels_and_high_level_reactant_check():
 
 
 def test_linear_and_bent_minima_differ_in_frequency_count():
-    linear = Molecule(["O", "C", "O"], [[0, 0, -1.16], [0, 0, 0], [0, 0, 1.16]])
-    bent = linear.replace(coords=[[0, 0.3, -1.1], [0, 0, 0], [0, 0.3, 1.1]])
+    linear = Molecule(
+        ["O", "C", "O"], [[0.0, 0.0, -1.16], [0.0, 0.0, 0.0], [0.0, 0.0, 1.16]]
+    )
+    bent = linear.replace(coords=[[0.0, 0.3, -1.1], [0.0, 0.0, 0.0], [0.0, 0.3, 1.1]])
     a = StationaryPoint(linear, -188.0, np.array([600.0, 600.0, 1300.0, 2300.0]))
     b = StationaryPoint(bent, -188.0, np.array([600.0, 1300.0, 2300.0]))
     assert _difference(a, b) == "4 and 3 frequencies"
