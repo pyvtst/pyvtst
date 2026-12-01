@@ -44,6 +44,76 @@ Use `Molecule.replace`, not `dataclasses.replace`.
 coordinates in bohr. Add `units="bohr"` to scripts that give bohr, or change
 their coordinates to ångström.
 
+## Z-matrices
+
+`from_zmatrix` builds a molecule from a Z-matrix text. Each line gives one
+center: an element symbol, and then a distance, an angle and a dihedral angle
+to earlier centers. The references are one-based line numbers.
+
+```python
+from pyvtst.io import from_zmatrix
+
+water = from_zmatrix("""
+O
+H 1 0.96
+H 1 0.96 2 104.5
+""")
+```
+
+The lines have these forms:
+
+| Center | Line | Meaning |
+|---|---|---|
+| 1 | `O` | The center is at the origin |
+| 2 | `H 1 r` | Distance `r` to center 1 |
+| 3 | `H 1 r 2 θ` | Distance `r` to center 1, angle `θ` with centers 1 and 2 |
+| 4 and later | `H 1 r 2 θ 3 φ` | The same, and dihedral angle `φ` with centers 1, 2 and 3 |
+
+Fields are separated by whitespace. Distances use the `units` argument:
+ångström by default, or `units="bohr"`. Angles are always in degrees. The
+orientation is fixed: center 1 is at the origin, center 2 is on the +z axis and
+center 3 is in the xz plane. The sign of a dihedral angle is the sign of the
+`torsion` internal coordinate, which is the IUPAC sign. For example, the lines
+`C`, `C 1 1.0`, `H 2 1.0 1 90` and `H 1 1.0 2 90 3 90` (in bohr) put the last
+atom at (0, −1, 0).
+
+A dummy atom has the symbol `X`. It helps to place other centers, for example
+in a linear molecule, where the dihedral angle of three collinear centers has no
+plane. The molecule does not keep dummy atoms. Its atom indices and `masses`
+count only the real atoms.
+
+```python
+acetylene = from_zmatrix("""
+C
+C 1 1.20
+X 2 1.0 1 90
+H 2 1.06 3 90 1 180
+H 1 1.06 2 180 3 0
+""")
+acetylene.symbols  # ("C", "C", "H", "H")
+```
+
+A value can be a variable name. A variable block after a blank line gives the
+values, as `name = value` or `name value`. A `-` before the name changes the
+sign. The lines `Variables:` and `Constants:` are optional headers. A variable
+that has no value, has two values or has no use is an error.
+
+```python
+water = from_zmatrix("""
+O
+H 1 roh
+H 1 roh 2 ahoh
+
+Variables:
+roh = 0.96
+ahoh = 104.5
+""")
+```
+
+Each error gives the line number and the text of the line. The reader does not
+accept atom labels such as `C1` in place of line numbers, commas as separators,
+or the Gaussian forms with two angles or Cartesian lines.
+
 ## Charge and multiplicity
 
 `charge` (default 0) and `mult`, the spin multiplicity 2S + 1 (default 1), are

@@ -28,8 +28,8 @@ h3_guess = Molecule(
 )
 ```
 
-Geometries can also be read from XYZ files or built from SMILES; see
-[Molecules](user/molecules.md).
+Geometries can also be read from XYZ files, written as Z-matrices or built from
+SMILES; see [Molecules](user/molecules.md).
 
 ## Conventional TST
 
