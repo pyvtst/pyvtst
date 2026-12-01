@@ -31,6 +31,9 @@ class Molecule:
         masses: Atomic masses in amu, read-only array of shape (N,). Defaults
             to the most abundant isotope of each element.
         symmetry_number: Rotational symmetry number.
+        optical_isomers: 2 for a chiral species, which has a mirror image that
+            no rotation gives, and 1 otherwise. A rate constant gets the factor
+            of the transition state over the reactants.
         name: Optional label.
 
     The constructor reads ``coords`` in ångström by default; pass
@@ -48,6 +51,7 @@ class Molecule:
     mult: int
     masses: FloatArray
     symmetry_number: int
+    optical_isomers: int
     name: str
 
     def __init__(
@@ -61,6 +65,7 @@ class Molecule:
         name: str = "",
         *,
         units: LengthUnit = "angstrom",
+        optical_isomers: SupportsIndex = 1,
     ) -> None:
         syms = _symbols(symbols)
         xyz = _coords(coords, len(syms), units)
@@ -68,9 +73,12 @@ class Molecule:
         q = operator.index(charge)
         spin = operator.index(mult)
         sigma = operator.index(symmetry_number)
+        mirror = operator.index(optical_isomers)
         _check_spin(syms, q, spin)
         if sigma < 1:
             raise ValueError(f"symmetry_number: must be >= 1, got {sigma}")
+        if mirror not in (1, 2):
+            raise ValueError(f"optical_isomers: must be 1 or 2, got {mirror}")
 
         xyz.flags.writeable = False
         m.flags.writeable = False
@@ -80,6 +88,7 @@ class Molecule:
         object.__setattr__(self, "charge", q)
         object.__setattr__(self, "mult", spin)
         object.__setattr__(self, "symmetry_number", sigma)
+        object.__setattr__(self, "optical_isomers", mirror)
         object.__setattr__(self, "name", str(name))
 
     def __eq__(self, other: object) -> bool:
@@ -92,6 +101,7 @@ class Molecule:
             and self.mult == other.mult
             and np.array_equal(self.masses, other.masses)
             and self.symmetry_number == other.symmetry_number
+            and self.optical_isomers == other.optical_isomers
             and self.name == other.name
         )
 

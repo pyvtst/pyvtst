@@ -184,8 +184,9 @@ translation and rotation and its generalized frequencies for the vibration.
 $V_a^G(s)$ is the point's electronic energy plus its generalized ZPE, minus
 the reactants' energies and ZPEs. Two choices keep CVT consistent with TST:
 
-- The symmetry number is the transition state's at every $s$, so the
-  reaction-path degeneracy does not change along the path.
+- The symmetry number and the optical isomers are the transition state's
+  at every $s$, so the reaction-path degeneracy does not change along the
+  path.
 - $V_a^G$ is measured from the reactants' zero-point level, not from the
   path's own reference, so one path serves the forward and the reverse
   reaction.

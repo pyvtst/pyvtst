@@ -30,6 +30,7 @@ from pyvtst.core.mep import ReactionPath
 from pyvtst.core.rates import (
     _check_reactants,
     _generalized_si,
+    _ln_optical,
     _to_reported_units,
     _variational_minimum,
     path_end_name,
@@ -162,6 +163,7 @@ def icvt_rate(
     imag_threshold: float = DEFAULT_IMAG_THRESHOLD,
     *,
     products: Sequence[StationaryPoint] | None = None,
+    optical_factor: float = 1.0,
 ) -> ICVTResult:
     """ICVT rate constant k^ICVT(T) = min_s k^GT(T, s) · F(T, s).
 
@@ -181,6 +183,8 @@ def icvt_rate(
             transition state's.
         products: The product minima, or ``None``; their zero-point level
             bounds E_th from below.
+        optical_factor: Factor m‡ / Πm_R of the optical isomers; it multiplies
+            k^GT at every s and so does not move s*.
 
     Raises:
         ValueError: Not one or two reactants, invalid temperatures, or no
@@ -189,7 +193,9 @@ def icvt_rate(
     """
     reactants, t = _check_reactants(reactants, T)
     n = len(reactants)
-    s, ln_gt, usable = _generalized_si(reactants, path, t, imag_threshold, "ICVT")
+    s, ln_gt, usable = _generalized_si(
+        reactants, path, t, imag_threshold, "ICVT", _ln_optical(optical_factor)
+    )
     v = _v_ag(reactants, path, usable)
     e_th, v_max, s_max = _threshold(reactants, products, s, v, path, "ICVT")
     beta = 1.0 / (BOLTZMANN_AU * t)
@@ -232,6 +238,7 @@ def muvt_rate(
     imag_threshold: float = DEFAULT_IMAG_THRESHOLD,
     *,
     products: Sequence[StationaryPoint] | None = None,
+    optical_factor: float = 1.0,
 ) -> MuVTResult:
     """µVT rate constant k^µVT(T) = ∫_{E_th} min_s [w N^GT(E - V_a^G(s), s)] e^{-βE} dE.
 
@@ -243,11 +250,16 @@ def muvt_rate(
     k^µVT at some temperature comes from energies whose bottleneck is the
     first or last usable point, a warning says the path is too short.
 
+    ``optical_factor`` multiplies k^µVT and the minimum sum of states.
+
     Args and raises as :func:`icvt_rate`.
     """
     reactants, t = _check_reactants(reactants, T)
     n = len(reactants)
-    s, ln_gt, usable = _generalized_si(reactants, path, t, imag_threshold, "muVT")
+    ln_optical = _ln_optical(optical_factor)
+    s, ln_gt, usable = _generalized_si(
+        reactants, path, t, imag_threshold, "muVT", ln_optical
+    )
     v = _v_ag(reactants, path, usable)
     e_th, v_max, s_max = _threshold(reactants, products, s, v, path, "muVT")
     beta = 1.0 / (BOLTZMANN_AU * t)
@@ -298,7 +310,7 @@ def muvt_rate(
 
     ln_k, units = _to_reported_units(ln_si, n)
     k = np.exp(ln_k)
-    n_min = np.exp(ln_n_min)
+    n_min = np.exp(ln_n_min + ln_optical)
     for arr in (t, k, ln_k, energies, s_star, n_min):
         arr.flags.writeable = False
     return MuVTResult(

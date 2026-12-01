@@ -41,6 +41,7 @@ def test_explicit_construction():
     assert mol.charge == 0
     assert mol.mult == 1
     assert mol.symmetry_number == 1
+    assert mol.optical_isomers == 1
     assert mol.name == ""
 
 
@@ -176,6 +177,21 @@ def test_bad_masses_rejected(masses):
 def test_multiplicity_below_one_rejected():
     with pytest.raises(ValueError, match="mult"):
         water(mult=0)
+
+
+def test_chiral_species():
+    assert water(optical_isomers=2).optical_isomers == 2
+
+
+@pytest.mark.parametrize("value", [0, 3])
+def test_optical_isomers_must_be_one_or_two(value):
+    with pytest.raises(ValueError, match="optical_isomers"):
+        water(optical_isomers=value)
+
+
+def test_optical_isomers_in_equality_and_replace():
+    assert water() != water(optical_isomers=2)
+    assert water().replace(optical_isomers=2) == water(optical_isomers=2)
 
 
 def test_symmetry_number_below_one_rejected():

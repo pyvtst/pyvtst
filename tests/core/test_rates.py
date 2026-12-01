@@ -6,7 +6,7 @@ from scipy import constants as sc
 
 from pyvtst import Molecule
 from pyvtst.core.partition import ln_q_total
-from pyvtst.core.rates import tst_rate, zpe_energy
+from pyvtst.core.rates import optical_factor, tst_rate, zpe_energy
 from pyvtst.core.stationary import StationaryPoint, StationaryPointError
 from pyvtst.core.tunneling import eckart
 from pyvtst.core.units import BOLTZMANN_AU, KCAL_PER_MOL_TO_HARTREE
@@ -330,3 +330,34 @@ def test_scaling_matches_hand_scaled_frequencies():
     assert scaled[1].imaginary_frequency == pytest.approx(
         f * unscaled_ts.imaginary_frequency, rel=1e-12
     )
+
+
+# Optical isomers
+
+
+def chiral(sp, isomers):
+    mol = sp.molecule.replace(optical_isomers=isomers)
+    return StationaryPoint.from_frequencies(mol, sp.energy, sp.frequencies)
+
+
+def test_optical_factor_of_the_three_chiral_cases():
+    r, ts = unimolecular_pair(ts_shift=0.02)
+    assert optical_factor([r], ts) == 1.0
+    assert optical_factor([r], chiral(ts, 2)) == 2.0
+    assert optical_factor([chiral(r, 2)], ts) == 0.5
+    assert optical_factor([chiral(r, 2)], chiral(ts, 2)) == 1.0
+
+
+def test_optical_factor_scales_tst_rate():
+    r, ts = unimolecular_pair(ts_shift=0.02)
+    base = tst_rate([r], ts, T_GRID)
+    doubled = tst_rate([r], ts, T_GRID, optical_factor=2.0)
+    np.testing.assert_allclose(doubled.k, 2.0 * base.k, rtol=1e-12)
+    assert doubled.barrier_zpe == base.barrier_zpe
+
+
+@pytest.mark.parametrize("factor", [0.0, -1.0, float("inf"), float("nan")])
+def test_optical_factor_must_be_positive_and_finite(factor):
+    r, ts = unimolecular_pair(ts_shift=0.02)
+    with pytest.raises(ValueError, match="optical_factor"):
+        tst_rate([r], ts, T_GRID, optical_factor=factor)

@@ -44,8 +44,8 @@ def molecule_key(mol: Molecule, *, include_masses: bool = True) -> str:
 
     It covers the element symbols in order, the coordinates (rounded to
     :data:`KEY_COORD_RESOLUTION` bohr), the charge, the multiplicity and, when
-    ``include_masses`` is true, the masses (rounded to 1e-6 amu). The name and
-    symmetry number are ignored.
+    ``include_masses`` is true, the masses (rounded to 1e-6 amu). The name,
+    symmetry number and optical isomers are ignored.
     """
     h = hashlib.sha256(_MOLECULE_TAG)
     h.update(",".join(mol.symbols).encode())

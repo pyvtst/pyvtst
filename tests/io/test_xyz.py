@@ -34,6 +34,10 @@ def test_charge_and_multiplicity_passed_through():
     assert mol.symbols == ("H",)
 
 
+def test_optical_isomers_passed_through():
+    assert read_xyz(DATA / "water.xyz", optical_isomers=2).optical_isomers == 2
+
+
 def test_atom_count_mismatch():
     with pytest.raises(ValueError, match=r"declared 3 atoms, found 2"):
         read_xyz(DATA / "count_mismatch.xyz")

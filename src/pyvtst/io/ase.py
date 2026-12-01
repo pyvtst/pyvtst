@@ -29,6 +29,7 @@ def from_ase(
     mult: int | None = None,
     masses: npt.ArrayLike | None = None,
     symmetry_number: int = 1,
+    optical_isomers: int = 1,
     name: str | None = None,
 ) -> Molecule:
     """Build a ``Molecule`` from ``atoms``.
@@ -54,6 +55,7 @@ def from_ase(
         mult=mult,
         masses=masses,
         symmetry_number=symmetry_number,
+        optical_isomers=optical_isomers,
         name=name,
     )
 

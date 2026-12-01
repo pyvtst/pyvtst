@@ -55,7 +55,14 @@ from pyvtst.core.mep import (
 from pyvtst.core.molecule import Molecule
 from pyvtst.core.partition import temperatures
 from pyvtst.core.path_tunneling import PathTunnelingResult, path_tunneling
-from pyvtst.core.rates import CVTResult, cvt_rate, tst_rate, zpe_energy
+from pyvtst.core.rates import (
+    CVTResult,
+    cvt_rate,
+    optical_factor,
+    path_degeneracy,
+    tst_rate,
+    zpe_energy,
+)
 from pyvtst.core.stationary import (
     StationaryPoint,
     check_character,
@@ -251,10 +258,12 @@ class Reaction:
     the same elements and total charge, and makes no engine calls. A total
     spin that cannot be conserved gives a warning.
 
-    Reaction-path degeneracy enters only through the molecules'
-    ``symmetry_number``. A chiral transition state needs an extra factor of 2
-    (two mirror-image paths) that cannot be expressed yet; its rate comes out
-    a factor of 2 too low.
+    Reaction-path degeneracy enters through the molecules' ``symmetry_number``
+    and ``optical_isomers``: every rate constant gets the factor m‡ / Πm_R of
+    the transition state over the reactants, so
+    L = (prod sigma_R m‡) / (sigma‡ prod m_R); see :attr:`path_degeneracy`.
+    Give a chiral transition state ``optical_isomers=2``, because its mirror
+    image is a second path.
 
     Example::
 
@@ -317,6 +326,17 @@ class Reaction:
                 else CachedEngine(high_level, self.store)
             )
         self._hl_points: StationaryPoints | None = None
+
+    @property
+    def path_degeneracy(self) -> float:
+        """The reaction-path degeneracy L = (prod sigma_R m‡) / (sigma‡ prod m_R).
+
+        It comes from the symmetry numbers and optical isomers of the given
+        molecules and makes no engine call. Rate constants contain it through
+        the symmetry numbers in the partition functions and the factor
+        m‡ / Πm_R.
+        """
+        return path_degeneracy(self.reactants, self.ts)
 
     @property
     def freq_scale(self) -> float:
@@ -439,7 +459,8 @@ class Reaction:
 
         ll_points = self.optimize()
         points = ll_points if self.high_level is None else self._dual_level_points()
-        tst = tst_rate(points.reactants, points.ts, t)
+        factor = optical_factor(points.reactants, points.ts)
+        tst = tst_rate(points.reactants, points.ts, t, optical_factor=factor)
         cvt = None
         icvt = None
         muvt = None
@@ -454,14 +475,26 @@ class Reaction:
             path = cast(ReactionPath, path)
             threshold = points.ts.imag_threshold
             if theory == "cvt":
-                cvt = cvt_rate(points.reactants, path, t, threshold)
+                cvt = cvt_rate(
+                    points.reactants, path, t, threshold, optical_factor=factor
+                )
             elif theory == "icvt":
                 icvt = icvt_rate(
-                    points.reactants, path, t, threshold, products=points.products
+                    points.reactants,
+                    path,
+                    t,
+                    threshold,
+                    products=points.products,
+                    optical_factor=factor,
                 )
             else:
                 muvt = muvt_rate(
-                    points.reactants, path, t, threshold, products=points.products
+                    points.reactants,
+                    path,
+                    t,
+                    threshold,
+                    products=points.products,
+                    optical_factor=factor,
                 )
         # optimize() checked that the transition state is a first-order saddle.
         nu = cast(float, points.ts.imaginary_frequency)

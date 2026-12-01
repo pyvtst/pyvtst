@@ -16,6 +16,7 @@ def from_smiles(
     seed: int = 0xF00D,
     masses: npt.ArrayLike | None = None,
     symmetry_number: int = 1,
+    optical_isomers: int = 1,
     name: str | None = None,
 ) -> Molecule:
     """Generate a 3D starting geometry from SMILES. Needs ``pyvtst[rdkit]``.
@@ -85,5 +86,6 @@ def from_smiles(
         mult=mult,
         masses=masses,
         symmetry_number=symmetry_number,
+        optical_isomers=optical_isomers,
         name=smiles if name is None else name,
     )
