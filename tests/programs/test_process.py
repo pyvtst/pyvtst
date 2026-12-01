@@ -1,7 +1,6 @@
 """Shared process code: executable links, separate output files, job directories."""
 
 import os
-import stat
 import subprocess
 import sys
 import time
@@ -10,20 +9,14 @@ from pathlib import Path
 import pytest
 
 from pyvtst.programs import process
-
-
-def _script(path: Path, body: str) -> Path:
-    path.write_text(f"#!{sys.executable}\n{body}\n")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return path
-
+from tests.fakes.program import python_program
 
 # --- executable links --------------------------------------------------------
 
 
 def test_symbolic_link_is_followed_when_asked(tmp_path):
     (tmp_path / "real").mkdir()
-    real = _script(tmp_path / "real" / "prog", "")
+    real = python_program(tmp_path / "real" / "prog", "")
     link = tmp_path / "prog-link"
     link.symlink_to(real)
     assert process.find_executable(
@@ -33,7 +26,7 @@ def test_symbolic_link_is_followed_when_asked(tmp_path):
 
 
 def test_wrapper_script_is_not_resolved(tmp_path):
-    wrapper = _script(tmp_path / "wrapper", "")
+    wrapper = python_program(tmp_path / "wrapper", "")
     assert process.find_executable(
         "x", "PYVTST_X", "arg", wrapper, resolve_links=True
     ) == str(wrapper.resolve())
@@ -41,7 +34,7 @@ def test_wrapper_script_is_not_resolved(tmp_path):
 
 def test_environment_variable_and_path_links_are_followed(tmp_path, monkeypatch):
     (tmp_path / "bin").mkdir()
-    real = _script(tmp_path / "bin" / "real-prog", "")
+    real = python_program(tmp_path / "bin" / "real-prog", "")
     link = tmp_path / "prog"
     link.symlink_to(real)
     monkeypatch.setenv("PYVTST_X", str(link))
@@ -50,7 +43,8 @@ def test_environment_variable_and_path_links_are_followed(tmp_path, monkeypatch)
     ) == str(real.resolve())
     monkeypatch.delenv("PYVTST_X")
     monkeypatch.setenv("PATH", str(tmp_path))
-    link2 = tmp_path / "xprog"
+    # PATH lookup on Windows needs the extension of the real program.
+    link2 = tmp_path / ("xprog" + real.suffix)
     link2.symlink_to(real)
     assert process.find_executable(
         "xprog", "PYVTST_X", "arg", None, resolve_links=True
@@ -61,7 +55,7 @@ def test_environment_variable_and_path_links_are_followed(tmp_path, monkeypatch)
 
 
 def test_stdout_and_stderr_go_to_separate_files(tmp_path):
-    prog = _script(
+    prog = python_program(
         tmp_path / "prog",
         "import sys\nprint('to stdout')\nprint('to stderr', file=sys.stderr)",
     )
@@ -80,7 +74,7 @@ def test_stdout_and_stderr_go_to_separate_files(tmp_path):
 
 
 def test_output_file_without_error_file_drops_stderr(tmp_path):
-    prog = _script(
+    prog = python_program(
         tmp_path / "prog",
         "import sys\nprint('to stdout')\nprint('noise', file=sys.stderr)",
     )
@@ -90,7 +84,7 @@ def test_output_file_without_error_file_drops_stderr(tmp_path):
 
 
 def test_captured_output_merges_the_streams(tmp_path):
-    prog = _script(
+    prog = python_program(
         tmp_path / "prog",
         "import sys\nprint('a', flush=True)\nprint('b', file=sys.stderr)",
     )
@@ -107,14 +101,27 @@ def test_program_that_cannot_start_reports_no_status(tmp_path):
     assert output
 
 
+def test_program_that_cannot_start_is_named(tmp_path, monkeypatch):
+    # The Windows error for a file that is not a program gives no file name.
+    def refuse(*args, **kwargs):
+        raise OSError(8, "Exec format error")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    status, output = process.execute(
+        [str(tmp_path / "prog")], tmp_path, timeout=None, verbose=False
+    )
+    assert status is None
+    assert output == f"{tmp_path / 'prog'}: [Errno 8] Exec format error"
+
+
 def test_timeout_kills_the_process_group(tmp_path):
     marker = tmp_path / "child-alive"
-    child = _script(
+    child = python_program(
         tmp_path / "child",
         "import pathlib, time\ntime.sleep(1.5)\n"
         f"pathlib.Path({str(marker)!r}).write_text('x')",
     )
-    parent = _script(
+    parent = python_program(
         tmp_path / "parent",
         f"import subprocess, time\nsubprocess.Popen([{str(child)!r}])\ntime.sleep(60)",
     )
@@ -163,9 +170,14 @@ class _StandInProcess:
         self.killed = True
 
 
-def test_windows_stops_the_process_itself(monkeypatch):
-    # Windows has no process groups, so only the process itself is stopped.
+def test_windows_stops_the_process_tree(monkeypatch):
+    # Windows has no process groups, so taskkill stops the process tree.
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: calls.append(args))
     proc = _StandInProcess()
     process._kill(proc)  # type: ignore[arg-type]
+    taskkill = str(Path(r"C:\Windows") / "System32" / "taskkill.exe")
+    assert calls == [[taskkill, "/F", "/T", "/PID", "-1"]]
     assert proc.killed

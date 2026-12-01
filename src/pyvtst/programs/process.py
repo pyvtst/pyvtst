@@ -151,7 +151,8 @@ def execute(
                 start_new_session=True,
             )
         except OSError as exc:
-            return None, str(exc)
+            # The Windows error text does not give the program, so add it.
+            return None, str(exc) if exc.filename else f"{args[0]}: {exc}"
         try:
             output, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -165,6 +166,17 @@ def _kill(proc: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
     """Stop ``proc`` and, where possible, every process it started."""
     with contextlib.suppress(ProcessLookupError):
         if sys.platform == "win32":
+            # Windows has no process groups. taskkill /T stops the process
+            # tree, which also holds the helpers of a .cmd or .bat wrapper.
+            root = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
+            taskkill = str(root / "System32" / "taskkill.exe")
+            subprocess.run(  # nosec B603
+                [taskkill, "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
             proc.kill()
         else:
             # A program may start helper processes; the session started for
