@@ -41,4 +41,5 @@ dual-level
 :maxdepth: 1
 
 arrhenius
+channels
 ```
