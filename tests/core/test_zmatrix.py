@@ -81,6 +81,20 @@ def test_references_at_the_same_position():
     assert exc.value.center == 4
 
 
+def test_dihedral_references_at_the_same_position():
+    # Center 3 is at the position of center 1, so the dihedral of center 4 has
+    # its second and third references at the same position.
+    rows = [
+        row("H"),
+        row("H", (0, 0.9)),
+        row("H", (0, 0.0), (1, R90)),
+        row("H", (1, 0.9), (2, R90), (0, R90)),
+    ]
+    with pytest.raises(ZMatrixError, match="references 3 and 1 are at the same") as exc:
+        zmatrix_coordinates(rows)
+    assert exc.value.center == 3
+
+
 def test_row_with_the_wrong_size_is_rejected():
     with pytest.raises(ZMatrixError, match="needs 1 references") as exc:
         zmatrix_coordinates([row("H"), row("H")])
