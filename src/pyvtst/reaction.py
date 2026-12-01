@@ -433,28 +433,9 @@ class Reaction:
                 that is not positive in both directions, or an adiabatic
                 barrier that is not above the lowest tunneling energy.
         """
-        if theory not in THEORIES:
-            raise ValueError(
-                f"theory: expected 'tst', 'cvt', 'icvt' or 'muvt', got {theory!r}"
-            )
-        if tunneling not in TUNNELING:
-            raise ValueError(
-                "tunneling: expected None, 'wigner', 'eckart', 'zct' or 'sct', got "
-                f"{tunneling!r}"
-            )
-        needs_path = theory in VARIATIONAL or tunneling in PATH_TUNNELING
-        if path is not None:
-            if not needs_path:
-                raise ValueError(
-                    'path: is used only with theory "cvt", "icvt" or "muvt" or '
-                    'tunneling "zct" or "sct"'
-                )
-            if not isinstance(path, ReactionPath):
-                raise TypeError(
-                    f"path: expected a ReactionPath, got {type(path).__name__}"
-                )
-        self._check_high_level(needs_path, high_level_points, ispe_range)
-        t = temperatures(T)
+        t, needs_path = self._check_rate_args(
+            T, theory, tunneling, path, high_level_points, ispe_range
+        )
 
         ll_points = self.optimize()
         points = ll_points if self.high_level is None else self._dual_level_points()
@@ -539,6 +520,44 @@ class Reaction:
             muvt=muvt,
             dual_level=dual,
         )
+
+    def _check_rate_args(
+        self,
+        T: npt.ArrayLike,
+        theory: str,
+        tunneling: str | None,
+        path: ReactionPath | None,
+        high_level_points: int | Sequence[float] | None,
+        ispe_range: float | None,
+    ) -> tuple[FloatArray, bool]:
+        """Check the arguments of :meth:`rates` before any optimizer or engine call.
+
+        Returns the checked temperatures and whether the calculation needs a
+        path. Raises the same errors as :meth:`rates`.
+        """
+        if theory not in THEORIES:
+            raise ValueError(
+                f"theory: expected 'tst', 'cvt', 'icvt' or 'muvt', got {theory!r}"
+            )
+        if tunneling not in TUNNELING:
+            raise ValueError(
+                "tunneling: expected None, 'wigner', 'eckart', 'zct' or 'sct', got "
+                f"{tunneling!r}"
+            )
+        needs_path = theory in VARIATIONAL or tunneling in PATH_TUNNELING
+        if path is not None:
+            if not needs_path:
+                raise ValueError(
+                    'path: is used only with theory "cvt", "icvt" or "muvt" or '
+                    'tunneling "zct" or "sct"'
+                )
+            if not isinstance(path, ReactionPath):
+                raise TypeError(
+                    f"path: expected a ReactionPath, got {type(path).__name__}"
+                )
+        self._check_high_level(needs_path, high_level_points, ispe_range)
+        t = temperatures(T)
+        return t, needs_path
 
     def dual_level_path(
         self,
