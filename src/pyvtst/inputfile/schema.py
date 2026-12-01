@@ -522,7 +522,7 @@ def _input(
                     "file has [channels]",
                 )
         channels = _channels(ctx, top["channels"])
-    elif "ts" not in data:
+    elif "ts" not in data and "channels" not in data:
         ctx.error(
             "ts",
             "missing required key: give a [ts] table, or [channels.<name>] "
@@ -616,9 +616,7 @@ def _channels(ctx: _Context, value: object) -> list[ChannelSpec | None] | None:
     """The ``[channels.<name>]`` tables in file order; ``None`` after a
     structural error. A channel with errors is ``None`` in the list."""
     example = "[channels.<name>.ts]"
-    if not isinstance(value, dict):
-        ctx.error("channels", f"expected tables {example}, found {_toml_type(value)}")
-        return None
+    assert isinstance(value, dict)  # the check of the top-level table
     if not value:
         ctx.error("channels", f"at least one channel is required: {example}")
         return None
@@ -971,9 +969,7 @@ def _mep(
 ) -> MEPSpec | None:
     n_errors = len(ctx.errors)
     values = _read_table(ctx, data, MEP_FIELDS, path)
-    if values is None:
-        return None
-    if len(ctx.errors) > n_errors:
+    if values is None or len(ctx.errors) > n_errors:
         return None
     try:
         s_min, s_max, ds, every, method = _mep_parameters(
@@ -1078,9 +1074,7 @@ def _overrides(
     if channel_names is None:
         ctx.error(where, "needs [channels] tables, which are missing")
         return ()
-    if not isinstance(value, dict):
-        ctx.error(where, f"expected tables, found {_toml_type(value)}")
-        return ()
+    assert isinstance(value, dict)  # the check of the job table
     listed = ", ".join(channel_names)
     out: list[tuple[str, tuple[tuple[str, object], ...]]] = []
     for name, item in value.items():

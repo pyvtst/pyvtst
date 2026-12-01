@@ -94,7 +94,7 @@ def channel(
     engine: Engine,
     store: Store | None = None,
     optimizer: ExactOptimizer | None = None,
-    reactants: tuple[Molecule, Molecule] | None = None,
+    reactants: tuple[Molecule, ...] | None = None,
     **kwargs: object,
 ) -> Reaction:
     """The H + HD reaction of the attack at ``end``, with products.

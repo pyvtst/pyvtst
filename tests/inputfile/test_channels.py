@@ -7,6 +7,7 @@ import pytest
 
 from pyvtst import Molecule, MultiChannelReaction, MultiChannelResult, Reaction
 from pyvtst.inputfile import AdapterEntry, InputError, load, run
+from pyvtst.inputfile.build import ChannelFits, execute
 from pyvtst.stores import MemoryStore
 from tests.hhd import M_D, M_H, ExactOptimizer
 from tests.inputfile.conftest import (
@@ -222,6 +223,42 @@ def test_neither_transition_state_nor_channels(write, registry):
     assert "[channels.<name>]" in message
 
 
+HIGH_LEVEL_INPUT = HHD_INPUT.replace(
+    "[optimizer]", '[high_level]\ntype = "leps_hl"\n\n[optimizer]'
+)
+HEAD = HHD_INPUT[: HHD_INPUT.index("[channels.h_end.ts]")]
+
+
+def test_channels_that_are_not_tables(write, registry):
+    message = errors(write, "channels = 5\n" + HEAD + RATES, registry)
+    assert "channels: expected a table, found an integer" in message
+    assert "ts: missing required key" not in message
+
+
+def test_channel_that_is_not_a_table(write, registry):
+    text = "channels = { addition = 5 }\n" + HEAD + RATES
+    message = errors(write, text, registry)
+    assert "channels.addition: expected a table" in message
+
+
+def test_channel_without_products(write, registry):
+    end = HHD_INPUT.index("[channels.d_end.products.p1]")
+    text = HHD_INPUT[:end] + RATES
+    spec = load(write(text, "hhd.toml"), registry)
+    assert spec.channels is not None
+    assert spec.channels[1].products is None
+    (result,) = quiet_run(write(text, "hhd.toml"), registry=registry)
+    assert list(result.channels) == ["h_end", "d_end"]
+
+
+def test_channel_path_settings_that_are_not_a_table(write, registry):
+    text = HHD_INPUT.replace(
+        "[channels.h_end.ts]", "[channels.h_end]\nmep = 5\n\n[channels.h_end.ts]"
+    )
+    message = errors(write, text, registry)
+    assert "channels.h_end.mep: expected a table" in message
+
+
 # Channel options in rate jobs
 
 
@@ -264,6 +301,46 @@ def test_shared_high_level_points_without_a_path_channel(write, leps):
     text = with_rates(RATES + "high_level_points = 2\n", text)
     message = errors(write, text, hhd_registry(leps, high_level_engine()))
     assert "no channel of the job needs a path" in message
+
+
+def test_overrides_that_are_not_tables(write, registry):
+    message = errors(write, with_rates(RATES + "overrides = 5\n"), registry)
+    assert "rates[0].overrides: expected a table, found an integer" in message
+
+
+def test_override_that_is_not_a_table(write, registry):
+    text = with_rates(RATES + "\n[rates.overrides]\nd_end = 5\n")
+    message = errors(write, text, registry)
+    assert "rates[0].overrides.d_end: expected a table" in message
+
+
+def test_ispe_range_for_one_channel(write, leps):
+    text = with_rates(
+        RATES + 'theory = "cvt"\n\n[rates.overrides.h_end]\nispe_range = 0.5\n',
+        HIGH_LEVEL_INPUT,
+    )
+    spec = load(write(text, "hhd.toml"), hhd_registry(leps, high_level_engine()))
+    assert dict(dict(spec.rates[0].overrides)["h_end"]) == {"ispe_range": 0.5}
+
+
+def test_invalid_ispe_range_for_one_channel(write, leps):
+    text = with_rates(
+        RATES + 'theory = "cvt"\n\n[rates.overrides.h_end]\nispe_range = -1.0\n',
+        HIGH_LEVEL_INPUT,
+    )
+    message = errors(write, text, hhd_registry(leps, high_level_engine()))
+    assert "rates[0].overrides.h_end.ispe_range: must be finite and > 0" in message
+
+
+def test_high_level_points_for_one_channel_without_high_level(write, registry):
+    text = with_rates(
+        RATES + 'theory = "cvt"\n\n[rates.overrides.h_end]\nhigh_level_points = 2\n'
+    )
+    message = errors(write, text, registry)
+    assert (
+        "rates[0].overrides.h_end.high_level_points: needs a [high_level] table"
+        in message
+    )
 
 
 # Running
@@ -357,6 +434,51 @@ def test_shared_work_over_jobs(write, leps):
         system.rates([300, 1000])
         system.rates([300, 1000], theory="cvt")
     assert leps.calls == engine.calls
+
+
+def test_failed_channel_fits_keep_the_job(write, registry):
+    text = with_rates('[[rates]]\nT = [1, 300, 1000]\narrhenius = "arrhenius"\n')
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        log = execute(load(write(text, "hhd.toml"), registry), registry)
+    assert log.exception is None
+    (fits,) = log.fits
+    assert isinstance(fits, ChannelFits)
+    assert isinstance(fits.total, str)
+    assert fits.total.startswith("k: values must be finite and > 0")
+    assert isinstance(fits.channels, str)
+    assert fits.channels.startswith("k: values must be finite and > 0")
+
+
+class FailingSaddle(ExactOptimizer):
+    """Fails to find the saddle point of one transition state."""
+
+    def __init__(self, ts_name):
+        super().__init__()
+        self.ts_name = ts_name
+
+    def key(self):
+        return f"failing-{self.ts_name}"
+
+    def saddle(self, mol, engine):
+        if mol.name == self.ts_name:
+            raise RuntimeError(f"no saddle point for {mol.name}")
+        return super().saddle(mol, engine)
+
+
+@pytest.mark.parametrize(("failing", "shown"), [("H-H-D", ()), ("H-D-H", ("h_end",))])
+def test_report_after_a_failed_channel(write, leps, tmp_path, failing, shown):
+    registry = leps_registry(leps).with_optimizer(
+        "hhd", AdapterEntry(fields=(), build=lambda options: FailingSaddle(failing))
+    )
+    out = tmp_path / "hhd.out"
+    with pytest.raises(RuntimeError, match="no saddle point"):
+        run(write(HHD_INPUT, "hhd.toml"), output=out, registry=registry)
+    report = out.read_text(encoding="utf-8")
+    assert ("STATIONARY POINTS" in report) == bool(shown)
+    for name in ("h_end", "d_end"):
+        assert (f"channel {name}\ntransition state" in report) == (name in shown)
+    assert "ZPE-corrected barrier" not in report
 
 
 # Report

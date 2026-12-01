@@ -491,8 +491,7 @@ def _matched(
     reference: Sequence[StationaryPoint], points: Sequence[StationaryPoint]
 ) -> list[tuple[StationaryPoint, StationaryPoint]]:
     order = _order([sp.molecule for sp in points], [sp.molecule for sp in reference])
-    if order is None:  # add_channel checked the reactants
-        raise AssertionError("reactants do not match")
+    assert order is not None, "add_channel checked the reactants"
     return [(ref, points[i]) for i, ref in zip(order, reference, strict=True)]
 
 

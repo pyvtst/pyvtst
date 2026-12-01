@@ -257,10 +257,11 @@ def _channel_stationary_points(log: RunLog) -> list[str]:
 
 def _channel_dual(log: RunLog, name: str) -> DualLevelResult | None:
     for result in log.results:
-        if isinstance(result, MultiChannelResult):
-            dual = result.channels[name].dual_level
-            if dual is not None:
-                return dual
+        # A file with channels gives only MultiChannelResult jobs.
+        assert isinstance(result, MultiChannelResult)
+        dual = result.channels[name].dual_level
+        if dual is not None:
+            return dual
     return None
 
 

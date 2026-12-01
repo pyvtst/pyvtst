@@ -1,9 +1,11 @@
+import dataclasses
 import warnings
 
 import numpy as np
 import pytest
 
 from pyvtst import (
+    Molecule,
     MultiArrheniusFit,
     MultiChannelReaction,
     MultiChannelResult,
@@ -11,6 +13,8 @@ from pyvtst import (
     Reaction,
     fit_arrhenius,
 )
+from pyvtst.channels import _difference
+from pyvtst.core.stationary import StationaryPoint
 from pyvtst.engines import CachedEngine
 from pyvtst.ports import Derivatives, Engine, EngineResult
 from pyvtst.stores import MemoryStore
@@ -149,6 +153,20 @@ def test_high_level_in_one_channel_only():
         two(first, second)
 
 
+def test_different_high_level_engines():
+    first = channel("h", LEPSEngine(), high_level=LEPSEngine(k=HL_K))
+    second = channel("d", LEPSEngine(), high_level=LEPSEngine(k=0.3))
+    with pytest.raises(ValueError, match=r"high-level engine.*against"):
+        two(first, second)
+
+
+def test_different_number_of_reactants():
+    first = channel("h", LEPSEngine())
+    second = channel("d", LEPSEngine(), reactants=(ts("d").replace(name="H3"),))
+    with pytest.raises(ValueError, match=r"'second'.*reactants.*'first'"):
+        two(first, second)
+
+
 def test_different_transition_state_optical_isomers_are_allowed():
     first = channel("h", LEPSEngine())
     second = Reaction(
@@ -235,6 +253,18 @@ def test_shared_high_level_points_skip_channels_without_a_path():
     assert d.theory == "tst"
 
 
+def test_high_level_points_for_a_channel_without_a_path():
+    engine = CallCounter(LEPSEngine())
+    sys_ = system(engine, high_level=LEPSEngine(k=HL_K))
+    with pytest.raises(ValueError, match=r"channel 'd_end'.*high_level_points"):
+        sys_.rates(
+            300.0,
+            theory="cvt",
+            overrides={"d_end": {"theory": "tst", "high_level_points": 2}},
+        )
+    assert sum(engine.calls.values()) == 0
+
+
 def test_shared_high_level_points_without_a_path_channel():
     sys_ = system(high_level=LEPSEngine(k=HL_K))
     with pytest.raises(ValueError, match="no channel needs a path"):
@@ -319,6 +349,15 @@ def test_dual_level_channels_and_high_level_reactant_check():
         quiet_rates(sys2, 300.0)
 
 
+def test_linear_and_bent_minima_differ_in_frequency_count():
+    linear = Molecule(["O", "C", "O"], [[0, 0, -1.16], [0, 0, 0], [0, 0, 1.16]])
+    bent = linear.replace(coords=[[0, 0.3, -1.1], [0, 0, 0], [0, 0.3, 1.1]])
+    a = StationaryPoint(linear, -188.0, np.array([600.0, 600.0, 1300.0, 2300.0]))
+    b = StationaryPoint(bent, -188.0, np.array([600.0, 1300.0, 2300.0]))
+    assert _difference(a, b) == "4 and 3 frequencies"
+    assert _difference(a, a) is None
+
+
 # Duplicate transition states
 
 
@@ -377,6 +416,18 @@ def test_results_with_other_temperatures():
     a = channel("h", LEPSEngine()).rates(T2)
     b = channel("d", LEPSEngine()).rates([300.0, 500.0])
     with pytest.raises(ValueError, match="temperatures"):
+        MultiChannelResult._from_results({"a": a, "b": b})
+
+
+def test_no_results():
+    with pytest.raises(ValueError, match="at least one channel result"):
+        MultiChannelResult._from_results({})
+
+
+def test_results_with_other_units():
+    a = channel("h", LEPSEngine()).rates(T2)
+    b = dataclasses.replace(a, units="s^-1")
+    with pytest.raises(ValueError, match=r"channel 'b': its unit 's\^-1'"):
         MultiChannelResult._from_results({"a": a, "b": b})
 
 

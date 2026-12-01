@@ -278,3 +278,10 @@ def test_sum_needs_matching_fits():
         MultiArrheniusFit.from_fits({"a": a, "b": b}, T_GRID, 2 * k)
     with pytest.raises(ValueError, match="at least one"):
         MultiArrheniusFit.from_fits({}, T_GRID, k)
+
+
+@pytest.mark.parametrize("shape", [(T_GRID.size - 1,), (1, T_GRID.size)])
+def test_sum_needs_1d_temperatures_and_rates_of_equal_length(shape):
+    a = fit_arrhenius(T_GRID, modified_k(T_GRID), units="s^-1")
+    with pytest.raises(ValueError, match="1-D of equal length"):
+        MultiArrheniusFit.from_fits({"a": a}, T_GRID, np.ones(shape))
