@@ -149,12 +149,14 @@ harmonic-oscillator (RRHO) approximation:
 Counting vibrations from the zero-point level is what moves the zero-point
 energies out of the partition functions and into $\Delta E_0^\ddagger$.
 
-$\sigma$ is each molecule's `symmetry_number`. It is the only place where
-the **reaction-path degeneracy** enters, through the ratio of the reactants'
-symmetry numbers to the transition state's. For H + H₂, H₂ and the linear
-H–H–H transition state both have $\sigma = 2$. Set it on every reactant and
-on the transition state; see
-[Symmetry numbers](molecules.md#symmetry-numbers).
+$\sigma$ is each molecule's `symmetry_number`. The **reaction-path
+degeneracy** enters through the ratio of the reactants' symmetry numbers to
+the transition state's. For H + H₂, H₂ and the linear H–H–H transition state
+both have $\sigma = 2$. Set it on every reactant and on the transition state.
+A symmetry number does not count the mirror image of a chiral species, so
+the rate constant also gets the factor $m^\ddagger / \prod m_R$ of the
+molecules' `optical_isomers`; see
+[Symmetry numbers and optical isomers](molecules.md#symmetry-numbers-and-optical-isomers).
 
 ### 4. Assembly
 
@@ -222,5 +224,6 @@ published H + H₂ surface.
   are ignored.
 - **Ground electronic state.** Low-lying excited states and spin–orbit
   splitting (for example in OH or Cl) are not included.
-- **Chiral transition states.** Two mirror-image paths need an extra factor
-  of 2 that cannot be set yet, so the rate comes out a factor of 2 too low.
+- **Chiral transition states.** Give a chiral transition state
+  `optical_isomers=2`. Otherwise the rate constant comes out a factor of 2 too
+  low, because the mirror image is a second path.

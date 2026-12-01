@@ -48,7 +48,11 @@ def test_duck_typed_store_passes_through():
     assert open_store(s) is s
 
 
-@pytest.mark.parametrize("value", [42, {}, [], b"cache.h5", object()], ids=repr)
+@pytest.mark.parametrize(
+    "value",
+    [42, {}, [], b"cache.h5", object()],
+    ids=lambda value: type(value).__name__,
+)
 def test_wrong_type(value):
     with pytest.raises(TypeError, match="store"):
         open_store(value)

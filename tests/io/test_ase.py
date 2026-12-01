@@ -60,3 +60,8 @@ def test_round_trip():
     back = from_ase(to_ase(original))
     np.testing.assert_allclose(back.coords, original.coords, rtol=0, atol=1e-10)
     assert back.replace(coords=original.coords) == original
+
+
+def test_symmetry_and_optical_isomers_passed_through():
+    mol = from_ase(ase_molecule("H2O"), symmetry_number=2, optical_isomers=2)
+    assert (mol.symmetry_number, mol.optical_isomers) == (2, 2)

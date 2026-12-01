@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy import constants as sc
 
-from pyvtst.core.arrhenius import ArrheniusFit, fit_arrhenius
+from pyvtst.core.arrhenius import ArrheniusFit, MultiArrheniusFit, fit_arrhenius
 from pyvtst.core.tunneling import eckart
 from pyvtst.core.units import GAS_CONSTANT_KCAL, KCAL_PER_MOL_TO_HARTREE
 
@@ -209,3 +209,79 @@ def test_fit_type():
     assert isinstance(
         fit_arrhenius(T_GRID, np.exp(-1000.0 / T_GRID), "arrhenius"), ArrheniusFit
     )
+
+
+# Sum of channel fits
+
+
+def two_channel_fit():
+    k_a = modified_k(T_GRID)
+    k_b = modified_k(T_GRID, A=5e12, n=0.8, Ea=12.0)
+    fits = {
+        "h_end": fit_arrhenius(T_GRID, k_a, units="s^-1"),
+        "d_end": fit_arrhenius(T_GRID, k_b, units="s^-1"),
+    }
+    return MultiArrheniusFit.from_fits(fits, T_GRID, k_a + k_b), k_a + k_b
+
+
+def test_sum_of_fits_evaluates_the_sum():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fits, _ = two_channel_fit()
+    t = np.array([300.0, 1000.0])
+    np.testing.assert_allclose(fits(t), fits["h_end"](t) + fits["d_end"](t))
+    assert fits.names == ("h_end", "d_end")
+    assert fits.model == "modified"
+    assert fits.units == "s^-1"
+    assert (fits.T_min, fits.T_max) == (200.0, 2000.0)
+
+
+def test_deviation_of_an_exact_sum():
+    fits, total = two_channel_fit()
+    assert fits.max_rel_dev < 1e-10
+    np.testing.assert_allclose(fits(T_GRID), total, rtol=1e-10)
+
+
+def test_deviation_is_not_larger_than_the_worst_channel():
+    k_a = tunneling_k(T_CURVED)
+    k_b = modified_k(T_CURVED)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fits = {
+            "a": fit_arrhenius(T_CURVED, k_a, "arrhenius"),
+            "b": fit_arrhenius(T_CURVED, k_b, "arrhenius"),
+        }
+    combined = MultiArrheniusFit.from_fits(fits, T_CURVED, k_a + k_b)
+    worst = max(fit.max_rel_dev for fit in fits.values())
+    assert 0.0 < combined.max_rel_dev <= worst + 1e-12
+
+
+def test_printed_sum():
+    fits, _ = two_channel_fit()
+    text = str(fits)
+    for word in ("h_end", "d_end", "s^-1", "kcal/mol", "max deviation"):
+        assert word in text
+
+
+def test_sum_is_immutable():
+    fits, _ = two_channel_fit()
+    with pytest.raises(TypeError):
+        fits.fits["new"] = fits["h_end"]
+
+
+def test_sum_needs_matching_fits():
+    k = modified_k(T_GRID)
+    a = fit_arrhenius(T_GRID, k, units="s^-1")
+    with pytest.warns(UserWarning, match="modified"):
+        b = fit_arrhenius(T_GRID, k, "arrhenius", units="s^-1")
+    with pytest.raises(ValueError, match="model"):
+        MultiArrheniusFit.from_fits({"a": a, "b": b}, T_GRID, 2 * k)
+    with pytest.raises(ValueError, match="at least one"):
+        MultiArrheniusFit.from_fits({}, T_GRID, k)
+
+
+@pytest.mark.parametrize("shape", [(T_GRID.size - 1,), (1, T_GRID.size)])
+def test_sum_needs_1d_temperatures_and_rates_of_equal_length(shape):
+    a = fit_arrhenius(T_GRID, modified_k(T_GRID), units="s^-1")
+    with pytest.raises(ValueError, match="1-D of equal length"):
+        MultiArrheniusFit.from_fits({"a": a}, T_GRID, np.ones(shape))

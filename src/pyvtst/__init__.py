@@ -6,11 +6,12 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 from pyvtst import units
-from pyvtst.core.arrhenius import ArrheniusFit, fit_arrhenius
+from pyvtst.core.arrhenius import ArrheniusFit, MultiArrheniusFit, fit_arrhenius
 from pyvtst.core.mep import ReactionPath
 from pyvtst.core.molecule import Molecule
 
 if TYPE_CHECKING:
+    from pyvtst.channels import MultiChannelReaction, MultiChannelResult
     from pyvtst.plot import plot_free_energy, plot_path, plot_paths
     from pyvtst.reaction import RateResult, Reaction
 
@@ -19,6 +20,9 @@ __version__ = "0.3.0"
 __all__ = [
     "ArrheniusFit",
     "Molecule",
+    "MultiArrheniusFit",
+    "MultiChannelReaction",
+    "MultiChannelResult",
     "RateResult",
     "Reaction",
     "ReactionPath",
@@ -34,6 +38,8 @@ __all__ = [
 # matplotlib when called, so they are loaded on first access; importing pyvtst
 # (or pyvtst.core) alone stays light.
 _LAZY = {
+    "MultiChannelReaction": "pyvtst.channels",
+    "MultiChannelResult": "pyvtst.channels",
     "RateResult": "pyvtst.reaction",
     "Reaction": "pyvtst.reaction",
     "plot_free_energy": "pyvtst.plot",

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from pyvtst import ArrheniusFit, Molecule, Reaction
+from pyvtst import ArrheniusFit, Molecule, RateResult, Reaction
 from pyvtst.inputfile import load, run
 from pyvtst.inputfile.build import execute
 from pyvtst.ports import ConvergenceError
@@ -40,6 +40,7 @@ def direct_reaction(engine):
 def test_registered_test_adapter_runs(write, registry, leps):
     results = run(write(H3_INPUT), registry=registry)
     assert len(results) == 1
+    assert isinstance(results[0], RateResult)
     assert list(results[0].T) == [300.0, 1000.0]
     assert results[0].tunneling == "eckart"
     assert leps.calls > 0
@@ -48,6 +49,7 @@ def test_registered_test_adapter_runs(write, registry, leps):
 def test_same_numbers_as_the_python_api(write, registry):
     (result,) = run(write(H3_INPUT), registry=registry)
     direct = direct_reaction(CountingLEPS()).rates([300, 1000], tunneling="eckart")
+    assert isinstance(result, RateResult)
     np.testing.assert_array_equal(result.k, direct.k)
     np.testing.assert_array_equal(result.kappa, direct.kappa)
 
@@ -87,7 +89,8 @@ def test_several_jobs_share_the_work(write, registry, leps):
     )
     with pytest.warns(UserWarning, match="the path ends"):
         results = run(write(with_rates(rates)), registry=registry)
-    assert [(r.theory, r.tunneling) for r in results] == [
+    rate_results = [r for r in results if isinstance(r, RateResult)]
+    assert [(r.theory, r.tunneling) for r in rate_results] == [
         ("tst", "eckart"),
         ("cvt", "sct"),
     ]
@@ -114,6 +117,7 @@ def test_wider_path_for_cvt(write, registry):
     assert log.path is not None
     assert log.path.s[0] == pytest.approx(-1.0)
     assert log.path.s[-1] == pytest.approx(1.0)
+    assert isinstance(log.results[0], RateResult)
     cvt = log.results[0].cvt
     assert cvt is not None
     assert cvt.s[0] == pytest.approx(-1.0)
@@ -143,6 +147,7 @@ def test_internal_coordinates_and_path_without_path_jobs(write, registry):
         ("bond", 1, 2),
         ("linear_bend", 0, 1, 2),
     )
+    assert isinstance(log.results[0], RateResult)
     assert log.results[0].theory == "tst"
 
 
@@ -151,6 +156,7 @@ def test_explicit_no_tunneling(write, registry):
         write(with_rates('[[rates]]\nT = [300, 600]\ntunneling = "none"\n')),
         registry=registry,
     )
+    assert isinstance(result, RateResult)
     assert result.tunneling is None
     np.testing.assert_array_equal(result.kappa, [1.0, 1.0])
 
@@ -193,6 +199,7 @@ def test_two_leps_engines_run_dual_level(write):
     registry = leps_registry(low, high)
     rates = '[[rates]]\nT = [300, 1000]\ntheory = "cvt"\nhigh_level_points = 2\n'
     (result,) = run(write(dual_level_text(rates)), registry=registry)
+    assert isinstance(result, RateResult)
     assert result.dual_level is not None
     assert high.calls > 0
 
@@ -221,6 +228,7 @@ def test_user_given_ispe_range_reaches_the_result(write):
     registry = leps_registry(CountingLEPS(), high_level_engine())
     rates = '[[rates]]\nT = 300\ntheory = "cvt"\nispe_range = 0.8\n'
     (result,) = run(write(dual_level_text(rates)), registry=registry)
+    assert isinstance(result, RateResult)
     assert result.dual_level is not None
     assert result.dual_level.correction is not None
     assert result.dual_level.correction.length == pytest.approx(0.8)

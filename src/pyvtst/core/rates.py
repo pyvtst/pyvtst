@@ -20,6 +20,7 @@ import numpy.typing as npt
 from scipy import constants as sc
 
 from pyvtst.core.mep import ReactionPath
+from pyvtst.core.molecule import Molecule
 from pyvtst.core.partition import (
     STANDARD_PRESSURE,
     ln_q_elec,
@@ -109,17 +110,43 @@ def zpe_energy(sp: StationaryPoint) -> float:
     return sp.energy + sp.zpe
 
 
+def optical_factor(reactants: Sequence[StationaryPoint], ts: StationaryPoint) -> float:
+    """The factor m‡ / Πm_R of the optical isomers of a reaction.
+
+    A symmetry number counts rotations only, so the mirror image of a chiral
+    species is counted here. With the symmetry numbers, the reaction-path
+    degeneracy is L = (prod(sigma_R) m‡) / (sigma‡ prod(m_R)).
+    """
+    factor = float(ts.molecule.optical_isomers)
+    for sp in reactants:
+        factor /= sp.molecule.optical_isomers
+    return factor
+
+
+def path_degeneracy(reactants: Sequence[Molecule], ts: Molecule) -> float:
+    """The reaction-path degeneracy L = (prod(sigma_R) m‡) / (sigma‡ prod(m_R)).
+
+    From the symmetry numbers and optical isomers of the molecules.
+    """
+    degeneracy = ts.optical_isomers / ts.symmetry_number
+    for mol in reactants:
+        degeneracy *= mol.symmetry_number / mol.optical_isomers
+    return degeneracy
+
+
 def tst_rate(
     reactants: Sequence[StationaryPoint],
     ts: StationaryPoint,
     T: npt.ArrayLike,
     kappa: npt.ArrayLike | None = None,
+    optical_factor: float = 1.0,
 ) -> TSTResult:
     """Conventional TST rate constant k(T) = κ (k_B T/h) Q‡/ΠQ_R exp(-ΔE₀‡/k_B T).
 
     Partition functions are per unit volume, each referenced to its own
     zero-point level, with the transition state's imaginary mode excluded.
-    Reaction-path degeneracy enters only through the symmetry numbers.
+    Reaction-path degeneracy enters through the symmetry numbers and
+    ``optical_factor``.
 
     Args:
         reactants: One or two reactant minima.
@@ -127,6 +154,8 @@ def tst_rate(
         T: Temperatures in kelvin.
         kappa: Tunneling transmission coefficients, one per temperature
             (default 1).
+        optical_factor: Factor m‡ / Πm_R of the optical isomers (see
+            :func:`optical_factor`), finite and > 0; it multiplies k.
 
     Returns:
         Rate constants in s⁻¹ for one reactant and cm³ molecule⁻¹ s⁻¹ for two.
@@ -157,6 +186,7 @@ def tst_rate(
                 f"kappa: expected {t.size} finite positive values, got {kappa!r}"
             )
         ln_kappa = np.log(kap)
+    ln_optical = _ln_optical(optical_factor)
 
     barrier = zpe_energy(ts) - sum(zpe_energy(sp) for sp in reactants)
     if barrier <= 0:
@@ -166,7 +196,7 @@ def tst_rate(
             stacklevel=2,
         )
 
-    ln_k = ln_kappa + _ln_rate_si(ln_q_total(ts, t), barrier, reactants, t)
+    ln_k = ln_kappa + ln_optical + _ln_rate_si(ln_q_total(ts, t), barrier, reactants, t)
     ln_k, units = _to_reported_units(ln_k, len(reactants))
     k = np.exp(ln_k)
     for a in (t, k, ln_k):
@@ -179,6 +209,7 @@ def cvt_rate(
     path: ReactionPath,
     T: npt.ArrayLike,
     imag_threshold: float = DEFAULT_IMAG_THRESHOLD,
+    optical_factor: float = 1.0,
 ) -> CVTResult:
     """Canonical variational TST rate constant k^CVT(T) = min_s k^GT(T, s).
 
@@ -206,15 +237,19 @@ def cvt_rate(
         T: Temperatures in kelvin.
         imag_threshold: Imaginary-frequency threshold in cm⁻¹, normally the
             transition state's.
+        optical_factor: Factor m‡ / Πm_R of the optical isomers; it multiplies
+            k^GT at every s and so does not move s*.
 
     Raises:
-        ValueError: Not one or two reactants, invalid temperatures, or no
-            usable path point.
+        ValueError: Not one or two reactants, invalid temperatures, a factor
+            that is not finite and > 0, or no usable path point.
         StationaryPointError: A reactant is not a minimum.
     """
     reactants, t = _check_reactants(reactants, T)
     n = len(reactants)
-    s, ln_si, _ = _generalized_si(reactants, path, t, imag_threshold, "CVT")
+    s, ln_si, _ = _generalized_si(
+        reactants, path, t, imag_threshold, "CVT", _ln_optical(optical_factor)
+    )
     s_star, ln_star = _variational_minimum(s, ln_si, t, path, "CVT")
 
     delta_g = _delta_g(ln_si, t[:, None], n)
@@ -342,8 +377,12 @@ def _generalized_si(
     t: FloatArray,
     imag_threshold: float,
     label: str,
+    ln_optical: float = 0.0,
 ) -> tuple[FloatArray, FloatArray, list[int]]:
-    """s, ln k^GT in molecule-based SI units, and indices of the usable points."""
+    """s, ln k^GT in molecule-based SI units, and indices of the usable points.
+
+    ``ln_optical`` is the ln of the optical-isomer factor, added to every ln k^GT.
+    """
     reference = sum(zpe_energy(sp) for sp in reactants)
     usable = usable_points(
         path,
@@ -368,7 +407,7 @@ def _generalized_si(
             + ln_q_elec(mol, t)
         )
         barrier = (float(path.energies[i]) + point_zpe(freqs)) - reference
-        columns.append(_ln_rate_si(ln_q, barrier, reactants, t))
+        columns.append(ln_optical + _ln_rate_si(ln_q, barrier, reactants, t))
     return np.array(path.s[usable]), np.stack(columns, axis=1), usable
 
 
@@ -424,6 +463,13 @@ def _warn_at_end(
         f"beyond the path; {widen_hint(path, first)}",
         stacklevel=4,
     )
+
+
+def _ln_optical(factor: float) -> float:
+    """ln of an optical-isomer factor, which must be finite and > 0."""
+    if not np.isfinite(factor) or factor <= 0:
+        raise ValueError(f"optical_factor: expected a finite value > 0, got {factor!r}")
+    return float(np.log(factor))
 
 
 def _delta_g(ln_k_si: FloatArray, t: FloatArray, n_reactants: int) -> FloatArray:

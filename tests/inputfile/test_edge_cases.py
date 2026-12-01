@@ -96,6 +96,7 @@ def test_file_with_masses_and_no_comment(write):
         '[ts]\nmult = 2\nfile = "h3.xyz"\nmasses = [1.0, 2.0, 1.0]',
     )
     spec = load(write(text))
+    assert spec.ts is not None
     assert spec.ts.name == "ts"
     assert list(spec.ts.masses) == [1.0, 2.0, 1.0]
 

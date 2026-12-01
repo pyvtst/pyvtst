@@ -17,6 +17,7 @@ def read_xyz(
     mult: int = 1,
     masses: npt.ArrayLike | None = None,
     symmetry_number: int = 1,
+    optical_isomers: int = 1,
     name: str | None = None,
 ) -> Molecule:
     """Read the first frame of an XYZ file.
@@ -65,6 +66,7 @@ def read_xyz(
         mult=mult,
         masses=masses,
         symmetry_number=symmetry_number,
+        optical_isomers=optical_isomers,
         name=comment if name is None else name,
     )
 

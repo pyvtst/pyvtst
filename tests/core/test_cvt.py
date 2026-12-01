@@ -347,3 +347,27 @@ def test_widen_hint(first, stop, expected):
     field = "stop_reactant" if first else "stop_product"
     path = dataclasses.replace(quadratic_path(s0=0.8), **{field: stop})
     assert expected in widen_hint(path, first)
+
+
+# Optical isomers
+
+
+def test_optical_factor_scales_cvt():
+    path = quadratic_path()
+    base = cvt_rate(reactants(), path, T_GRID)
+    doubled = cvt_rate(reactants(), path, T_GRID, optical_factor=2.0)
+    np.testing.assert_allclose(doubled.k, 2.0 * base.k, rtol=1e-12)
+    np.testing.assert_allclose(np.exp(doubled.ln_k_gt), 2.0 * np.exp(base.ln_k_gt))
+    np.testing.assert_array_equal(doubled.s_star, base.s_star)
+    expected = -BOLTZMANN_AU * T_GRID * np.log(2.0)
+    np.testing.assert_allclose(
+        doubled.delta_g_star - base.delta_g_star, expected, rtol=1e-9
+    )
+    np.testing.assert_allclose(
+        doubled.delta_g - base.delta_g, expected[:, None] * np.ones_like(base.delta_g)
+    )
+
+
+def test_invalid_optical_factor_is_rejected():
+    with pytest.raises(ValueError, match="optical_factor"):
+        cvt_rate(reactants(), quadratic_path(), T_GRID, optical_factor=0.0)

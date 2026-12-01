@@ -60,12 +60,51 @@ Masses default to the most abundant isotope of each element. Pass `masses=`
 d2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]], masses=[2.014, 2.014])
 ```
 
-## Symmetry numbers
+## Symmetry numbers and optical isomers
 
 `symmetry_number` is the rotational symmetry number σ: 2 for H₂ and linear
-H–H–H, 3 for NH₃, 12 for CH₄. It enters the rotational partition function,
-and it is the only source of the reaction-path degeneracy, so set it on every
-reactant and on the transition state. A chiral transition state needs an
-extra factor of 2 for its two mirror-image paths, which cannot be expressed
-yet: its rate constant comes out a factor of 2 too low.
+H–H–H, 3 for NH₃, 12 for CH₄. It enters the rotational partition function.
+Set it on every reactant and on the transition state.
 
+A symmetry number counts rotations only. It does not count the mirror image
+of a chiral species. Set `optical_isomers=2` on a chiral molecule, and leave
+the default of 1 on every other molecule. A species is chiral when it has no
+mirror plane, no inversion centre and no rotation-reflection axis. A
+transition state with no symmetry (point group C₁) is chiral. Its mirror
+image is a second saddle point with the same energy, and so a second path.
+
+Every rate constant gets the factor m‡ / Πm_R of the transition state over
+the reactants. With the symmetry numbers, the reaction-path degeneracy is
+
+L = (Πσ_R · m‡) / (σ‡ · Πm_R).
+
+`Reaction.path_degeneracy` gives L. The terms are:
+
+| Term | Meaning | Source |
+|---|---|---|
+| L | The reaction-path degeneracy: the number of equivalent paths from the reactants to the products | calculated by pyvtst |
+| σ_R | The rotational symmetry number of one reactant | `symmetry_number` of that reactant |
+| Πσ_R | The product of the symmetry numbers of all reactants (one or two values) | calculated by pyvtst |
+| σ‡ | The rotational symmetry number of the transition state | `symmetry_number` of the transition state |
+| m_R | The number of optical isomers of one reactant: 2 if it is chiral, 1 if not | `optical_isomers` of that reactant |
+| Πm_R | The product of the optical isomers of all reactants | calculated by pyvtst |
+| m‡ | The number of optical isomers of the transition state: 2 if it is chiral, 1 if not | `optical_isomers` of the transition state |
+
+The symmetry numbers enter the rate constant through the rotational
+partition functions. The optical isomers enter as the factor m‡ / Πm_R.
+
+For example, benzene (σ = 12, m = 1) and OH (σ = 1, m = 1) with a C₁
+transition state (σ‡ = 1, m‡ = 2) give L = (12 · 1 · 2) / (1 · 1 · 1) = 24.
+The same transition state with a mirror plane (σ‡ = 1, m‡ = 1) gives
+L = (12 · 1 · 1) / (1 · 1 · 1) = 12. A chiral reactant (m_R = 2) with an
+achiral transition state (m‡ = 1) gives the factor m‡ / Πm_R = ½.
+
+Use the symmetry numbers and the optical isomers together. Do not also
+enter L by hand, because that counts the same paths two times.
+
+```python
+ts = read_xyz("ts.xyz", mult=2, optical_isomers=2)  # a C1 transition state
+```
+
+`optical_isomers` is not part of any stored key, so changing it reuses every
+stored result.

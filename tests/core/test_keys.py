@@ -80,7 +80,9 @@ def test_key_is_a_32_char_hex_digest():
 
 
 def test_name_and_symmetry_number_are_ignored():
-    assert molecule_key(water()) == molecule_key(water(name="water", symmetry_number=2))
+    assert molecule_key(water()) == molecule_key(
+        water(name="water", symmetry_number=2, optical_isomers=2)
+    )
 
 
 @pytest.mark.parametrize(

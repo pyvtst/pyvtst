@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
+from pyvtst.channels import NAME_RULE
 from pyvtst.core.arrhenius import MODELS, check_count
 from pyvtst.core.dual_level import check_points, check_range
 from pyvtst.core.internals import Internal, validate_internals
@@ -118,10 +119,53 @@ class RateJob:
     arrhenius: str | None = None
     high_level_points: int | tuple[float, ...] | None = None
     ispe_range: float | None = None
+    overrides: tuple[tuple[str, tuple[tuple[str, object], ...]], ...] = ()
 
     @property
     def needs_path(self) -> bool:
-        return self.theory in VARIATIONAL or self.tunneling in PATH_TUNNELING
+        """Whether the shared options need a path."""
+        return _needs_path(self.theory, self.tunneling)
+
+    @property
+    def overrides_dict(self) -> dict[str, dict[str, object]]:
+        """``overrides`` as the mapping of ``MultiChannelReaction.rates``."""
+        return {name: dict(options) for name, options in self.overrides}
+
+    def channel_options(self, name: str) -> dict[str, object]:
+        """The theory and tunneling of channel ``name`` after the overrides."""
+        options: dict[str, object] = {
+            "theory": self.theory,
+            "tunneling": self.tunneling,
+        }
+        options.update(self.overrides_dict.get(name, {}))
+        return options
+
+    def channel_needs_path(self, name: str) -> bool:
+        """Whether channel ``name`` needs a path in this job."""
+        options = self.channel_options(name)
+        return _needs_path(options["theory"], options["tunneling"])
+
+
+def _needs_path(theory: object, tunneling: object) -> bool:
+    return theory in VARIATIONAL or tunneling in PATH_TUNNELING
+
+
+@dataclass(frozen=True, eq=False)
+class ChannelSpec:
+    """One ``[channels.<name>]`` table.
+
+    Attributes:
+        name: The channel name.
+        ts: The transition-state guess.
+        products: Product molecules, or ``None``.
+        mep: The channel's ``[mep]`` settings, or ``None`` for the top-level
+            ones.
+    """
+
+    name: str
+    ts: Molecule
+    products: tuple[Molecule, ...] | None
+    mep: MEPSpec | None
 
 
 @dataclass(frozen=True, eq=False)
@@ -135,13 +179,15 @@ class InputSpec:
         store: The store path, resolved, or ``None`` for an in-memory store.
         freq_scale: The frequency scale factor.
         reactants: One or two reactant molecules.
-        ts: The transition-state guess.
+        ts: The transition-state guess, or ``None`` with ``channels``.
         products: Product molecules, or ``None``.
         engine: The selected engine.
         optimizer: The selected optimizer, or ``None`` for the default.
         high_level: The selected high-level engine, or ``None``.
         mep: The ``[mep]`` settings, or ``None`` when the section is absent.
         rates: The rate jobs, in file order.
+        channels: The ``[channels]`` tables in file order, or ``None`` for a
+            file with ``[ts]``.
     """
 
     path: Path
@@ -150,18 +196,31 @@ class InputSpec:
     store: Path | None
     freq_scale: float
     reactants: tuple[Molecule, ...]
-    ts: Molecule
+    ts: Molecule | None
     products: tuple[Molecule, ...] | None
     engine: AdapterSpec
     optimizer: AdapterSpec | None
     mep: MEPSpec | None
     rates: tuple[RateJob, ...]
     high_level: AdapterSpec | None = None
+    channels: tuple[ChannelSpec, ...] | None = None
 
     @property
     def needs_path(self) -> bool:
-        """Whether the run computes a reaction path."""
+        """Whether the run computes a reaction path (for a file with ``[ts]``)."""
         return self.mep is not None or any(job.needs_path for job in self.rates)
+
+    def channel_needs_path(self, channel: ChannelSpec) -> bool:
+        """Whether the run computes a reaction path for ``channel``."""
+        return (
+            self.mep is not None
+            or channel.mep is not None
+            or any(job.channel_needs_path(channel.name) for job in self.rates)
+        )
+
+    def channel_mep(self, channel: ChannelSpec) -> MEPSpec | None:
+        """The path settings of ``channel``: its own, else the top-level ones."""
+        return channel.mep if channel.mep is not None else self.mep
 
 
 TOP_FIELDS = (
@@ -169,7 +228,8 @@ TOP_FIELDS = (
     Field("store", "str"),
     Field("freq_scale", "float", default=1.0),
     Field("reactants", "any", required=True),
-    Field("ts", "table", required=True),
+    Field("ts", "table"),
+    Field("channels", "table"),
     Field("products", "any"),
     Field("engine", "table", required=True),
     Field("high_level", "table"),
@@ -183,6 +243,7 @@ MOLECULE_FIELDS = (
     Field("charge", "int", default=0),
     Field("mult", "int", default=1),
     Field("symmetry_number", "int", default=1),
+    Field("optical_isomers", "int", default=1),
     Field("masses", "floats"),
     Field("xyz", "str"),
     Field("file", "str"),
@@ -209,6 +270,24 @@ RATE_FIELDS = (
         choices=("none", *(t for t in TUNNELING if t is not None)),
     ),
     Field("arrhenius", "str", default="none", choices=("none", *MODELS)),
+    Field("high_level_points", "any"),
+    Field("ispe_range", "float"),
+    Field("overrides", "table"),
+)
+
+CHANNEL_FIELDS = (
+    Field("ts", "table", required=True),
+    Field("products", "any"),
+    Field("mep", "table"),
+)
+
+OVERRIDE_FIELDS = (
+    Field("theory", "str", choices=THEORIES),
+    Field(
+        "tunneling",
+        "str",
+        choices=("none", *(t for t in TUNNELING if t is not None)),
+    ),
     Field("high_level_points", "any"),
     Field("ispe_range", "float"),
 )
@@ -428,10 +507,30 @@ def _input(
     reactants = None
     if top.get("reactants") is not None:
         reactants = _molecules(ctx, top["reactants"], "reactants", "r", MAX_REACTANTS)
-    ts = _molecule(ctx, top["ts"], "ts") if "ts" in top else None
+    ts = _molecule(ctx, top["ts"], "ts") if top.get("ts") is not None else None
     products = None
     if top.get("products") is not None:
         products = _molecules(ctx, top["products"], "products", "p", None)
+
+    channels: list[ChannelSpec | None] | None = None
+    if top.get("channels") is not None:
+        for key in ("ts", "products"):
+            if key in data:
+                ctx.error(
+                    key,
+                    f"belongs in a channel table [channels.<name>.{key}] when the "
+                    "file has [channels]",
+                )
+        channels = _channels(ctx, top["channels"])
+    elif "ts" not in data and "channels" not in data:
+        ctx.error(
+            "ts",
+            "missing required key: give a [ts] table, or [channels.<name>] "
+            "tables for a reaction with several channels",
+        )
+    channel_names = None
+    if isinstance(top.get("channels"), dict):
+        channel_names = tuple(top["channels"])
 
     engine = None
     if "engine" in top:
@@ -456,10 +555,13 @@ def _input(
         optimizer = _paired_optimizer(ctx, optimizer, engine, paired)
     mep = None
     if top.get("mep") is not None:
-        mep = _mep(ctx, top["mep"], ts)
+        mep_ts = ts
+        if mep_ts is None and channels:
+            mep_ts = next((c.ts for c in channels if c is not None), None)
+        mep = _mep(ctx, top["mep"], mep_ts)
     rates = None
     if "rates" in top:
-        rates = _rate_jobs(ctx, top["rates"], "high_level" in data)
+        rates = _rate_jobs(ctx, top["rates"], "high_level" in data, channel_names)
 
     if reactants is not None and all(m is not None for m in reactants):
         reacts = tuple(m for m in reactants if m is not None)
@@ -468,11 +570,19 @@ def _input(
         if products is not None and all(m is not None for m in products):
             prods = tuple(m for m in products if m is not None)
             _balance(ctx, reacts, prods, "products", "products")
+        for channel in channels or ():
+            if channel is None:
+                continue
+            where = f"channels.{channel.name}"
+            _balance(ctx, reacts, channel.ts, "transition state", f"{where}.ts")
+            if channel.products is not None:
+                _balance(ctx, reacts, channel.products, "products", f"{where}.products")
 
     if (
         ctx.errors
         or reactants is None
-        or ts is None
+        or (ts is None and not channels)
+        or (channels is not None and not all(channels))
         or engine is None
         or rates is None
         or (top.get("optimizer") is not None and optimizer is None)
@@ -496,7 +606,59 @@ def _input(
         mep=mep,
         rates=rates,
         high_level=high_level,
+        channels=None
+        if channels is None
+        else tuple(c for c in channels if c is not None),
     )
+
+
+def _channels(ctx: _Context, value: object) -> list[ChannelSpec | None] | None:
+    """The ``[channels.<name>]`` tables in file order; ``None`` after a
+    structural error. A channel with errors is ``None`` in the list."""
+    example = "[channels.<name>.ts]"
+    assert isinstance(value, dict)  # the check of the top-level table
+    if not value:
+        ctx.error("channels", f"at least one channel is required: {example}")
+        return None
+    channels: list[ChannelSpec | None] = []
+    for name, item in value.items():
+        path = _key("channels", name)
+        if NAME_RULE.fullmatch(name) is None:
+            ctx.error(
+                path,
+                "a channel name starts with a letter and has only letters, "
+                "digits, '_' and '-'",
+            )
+            channels.append(None)
+            continue
+        n_errors = len(ctx.errors)
+        values = _read_table(ctx, item, CHANNEL_FIELDS, path)
+        if values is None:
+            channels.append(None)
+            continue
+        ts = None
+        if values.get("ts") is not None:
+            ts = _molecule(ctx, values["ts"], _key(path, "ts"), f"{name}.ts")
+        products = None
+        if values.get("products") is not None:
+            raw = _molecules(
+                ctx,
+                values["products"],
+                _key(path, "products"),
+                "p",
+                None,
+                name_prefix=f"{name}.",
+            )
+            if raw is not None and all(m is not None for m in raw):
+                products = tuple(m for m in raw if m is not None)
+        mep = None
+        if values.get("mep") is not None:
+            mep = _mep(ctx, values["mep"], ts, _key(path, "mep"))
+        if len(ctx.errors) > n_errors or ts is None:
+            channels.append(None)
+            continue
+        channels.append(ChannelSpec(name, ts, products, mep))
+    return channels
 
 
 def _balance(
@@ -527,7 +689,12 @@ def _tables(ctx: _Context, value: object, path: str) -> list[object] | None:
 
 
 def _molecules(
-    ctx: _Context, value: object, path: str, prefix: str, limit: int | None
+    ctx: _Context,
+    value: object,
+    path: str,
+    prefix: str,
+    limit: int | None,
+    name_prefix: str = "",
 ) -> list[Molecule | None] | None:
     """The numbered molecule tables ``[<path>.<prefix>1]``, ``[<path>.<prefix>2]``,
     ..., in number order; ``None`` after reporting a structural error.
@@ -584,7 +751,9 @@ def _molecules(
             )
             molecules.append(None)
             continue
-        molecules.append(_molecule(ctx, item, _key(path, key), default_name=key))
+        molecules.append(
+            _molecule(ctx, item, _key(path, key), default_name=name_prefix + key)
+        )
     return None if misnumbered else molecules
 
 
@@ -592,6 +761,7 @@ _MOLECULE_KEYS = {
     "charge": "charge",
     "mult": "mult",
     "symmetry_number": "symmetry_number",
+    "optical_isomers": "optical_isomers",
     "masses": "masses",
 }
 
@@ -623,6 +793,7 @@ def _molecule(
         "charge": values["charge"],
         "mult": values["mult"],
         "symmetry_number": values["symmetry_number"],
+        "optical_isomers": values["optical_isomers"],
     }
     if xyz is not None:
         source = _key(path, "xyz")
@@ -793,10 +964,12 @@ def _paired_optimizer(
 _MEP_KEYS = {k: k for k in ("s_min", "s_max", "ds", "method", "hessian_every")}
 
 
-def _mep(ctx: _Context, data: dict[str, Any], ts: Molecule | None) -> MEPSpec | None:
+def _mep(
+    ctx: _Context, data: object, ts: Molecule | None, path: str = "mep"
+) -> MEPSpec | None:
     n_errors = len(ctx.errors)
-    values = _read_fields(ctx, data, MEP_FIELDS, "mep")
-    if len(ctx.errors) > n_errors:
+    values = _read_table(ctx, data, MEP_FIELDS, path)
+    if values is None or len(ctx.errors) > n_errors:
         return None
     try:
         s_min, s_max, ds, every, method = _mep_parameters(
@@ -807,7 +980,7 @@ def _mep(ctx: _Context, data: dict[str, Any], ts: Molecule | None) -> MEPSpec | 
             values["hessian_every"],
         )
     except ValueError as exc:
-        ctx.keyed_error("mep", exc, _MEP_KEYS)
+        ctx.keyed_error(path, exc, _MEP_KEYS)
         return None
 
     raw = values["internals"]
@@ -821,7 +994,7 @@ def _mep(ctx: _Context, data: dict[str, Any], ts: Molecule | None) -> MEPSpec | 
             try:
                 validate_internals([item], ts.n_atoms)
             except ValueError as exc:
-                ctx.keyed_error(f"mep.internals[{i}]", exc, {"internals": ""})
+                ctx.keyed_error(f"{path}.internals[{i}]", exc, {"internals": ""})
                 continue
             entries.append(item)
         if len(ctx.errors) > n_errors:
@@ -833,14 +1006,17 @@ def _mep(ctx: _Context, data: dict[str, Any], ts: Molecule | None) -> MEPSpec | 
         )
     except ValueError as exc:
         ctx.keyed_error(
-            "mep", exc, {"coordinates": "coordinates", "internals": "internals"}
+            path, exc, {"coordinates": "coordinates", "internals": "internals"}
         )
         return None
     return MEPSpec(s_min, s_max, ds, method, every, coordinates, internals)
 
 
 def _rate_jobs(
-    ctx: _Context, value: object, has_high_level: bool = False
+    ctx: _Context,
+    value: object,
+    has_high_level: bool = False,
+    channel_names: tuple[str, ...] | None = None,
 ) -> tuple[RateJob, ...] | None:
     items = _tables(ctx, value, "rates")
     if items is None:
@@ -866,19 +1042,94 @@ def _rate_jobs(
                 ctx.error(_key(path, "arrhenius"), str(exc))
                 continue
         job = RateJob(temps, values["theory"], tunneling, model)
-        points, length = _dual_level_options(ctx, values, path, job, has_high_level)
+        overrides = _overrides(
+            ctx, values.get("overrides"), path, job, channel_names, has_high_level
+        )
+        job = replace(job, overrides=overrides)
+        if channel_names is None:
+            needs_path = job.needs_path
+        else:
+            needs_path = any(job.channel_needs_path(n) for n in channel_names)
+        points, length = _dual_level_options(
+            ctx, values, path, needs_path, has_high_level, channel_names is not None
+        )
         if len(ctx.errors) > n_errors:
             continue
         jobs.append(replace(job, high_level_points=points, ispe_range=length))
     return tuple(jobs) if len(jobs) == len(items) else None
 
 
+def _overrides(
+    ctx: _Context,
+    value: object,
+    path: str,
+    job: RateJob,
+    channel_names: tuple[str, ...] | None,
+    has_high_level: bool,
+) -> tuple[tuple[str, tuple[tuple[str, object], ...]], ...]:
+    """Check a job's ``[rates.overrides.<name>]`` tables; report errors."""
+    if value is None:
+        return ()
+    where = _key(path, "overrides")
+    if channel_names is None:
+        ctx.error(where, "needs [channels] tables, which are missing")
+        return ()
+    assert isinstance(value, dict)  # the check of the job table
+    listed = ", ".join(channel_names)
+    out: list[tuple[str, tuple[tuple[str, object], ...]]] = []
+    for name, item in value.items():
+        opath = _key(where, name)
+        if name not in channel_names:
+            ctx.error(opath, f"no such channel; the channels are {listed}")
+            continue
+        n_errors = len(ctx.errors)
+        values = _read_table(ctx, item, OVERRIDE_FIELDS, opath)
+        if values is None:
+            continue
+        given: dict[str, object] = {}
+        assert isinstance(item, dict)
+        if "theory" in item and "theory" in values:
+            given["theory"] = values["theory"]
+        if "tunneling" in item and "tunneling" in values:
+            tun = values["tunneling"]
+            given["tunneling"] = None if tun == "none" else tun
+        merged = replace(job, overrides=((name, tuple(given.items())),))
+        needs_path = merged.channel_needs_path(name)
+        if "high_level_points" in item:
+            given["high_level_points"] = _points(
+                ctx, item["high_level_points"], _key(opath, "high_level_points")
+            )
+        if "ispe_range" in item and "ispe_range" in values:
+            try:
+                check_range(values["ispe_range"])
+                given["ispe_range"] = values["ispe_range"]
+            except ValueError as exc:
+                ctx.error(_key(opath, "ispe_range"), str(exc).partition(": ")[2])
+        for key in ("high_level_points", "ispe_range"):
+            if key not in item:
+                continue
+            if not has_high_level:
+                ctx.error(
+                    _key(opath, key), "needs a [high_level] table, which is missing"
+                )
+            elif not needs_path:
+                ctx.error(
+                    _key(opath, key),
+                    "is used only when the channel needs a path: theory "
+                    '"cvt", "icvt" or "muvt" or tunneling "zct" or "sct"',
+                )
+        if len(ctx.errors) == n_errors:
+            out.append((name, tuple(given.items())))
+    return tuple(out)
+
+
 def _dual_level_options(
     ctx: _Context,
     values: Mapping[str, Any],
     path: str,
-    job: RateJob,
+    needs_path: bool,
     has_high_level: bool,
+    channels: bool = False,
 ) -> tuple[int | tuple[float, ...] | None, float | None]:
     """Check a job's `high_level_points` and `ispe_range`; report errors."""
     points = values["high_level_points"]
@@ -898,11 +1149,12 @@ def _dual_level_options(
             continue
         if not has_high_level:
             ctx.error(where, "needs a [high_level] table, which is missing")
-        elif not job.needs_path:
+        elif not needs_path:
             ctx.error(
                 where,
                 'is used only by a job that needs a path: theory "cvt", '
-                '"icvt" or "muvt" or tunneling "zct" or "sct"',
+                '"icvt" or "muvt" or tunneling "zct" or "sct"'
+                + ("; no channel of the job needs a path" if channels else ""),
             )
     return checked, length
 

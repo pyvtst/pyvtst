@@ -57,3 +57,8 @@ def test_embedding_failure(monkeypatch):
     message = str(excinfo.value)
     assert "n_conformers" in message
     assert "seed" in message
+
+
+def test_symmetry_and_optical_isomers_passed_through():
+    mol = from_smiles("C", symmetry_number=12, optical_isomers=2)
+    assert (mol.symmetry_number, mol.optical_isomers) == (12, 2)

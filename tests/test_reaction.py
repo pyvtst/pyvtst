@@ -548,14 +548,32 @@ def exact_optimizer():
 PRE_PATH_RUNS = 5
 
 
-def mep_reaction(engine, store=None, masses=(None, None, None), freq_scale=1.0):
-    """H2 + H on LEPS with exact stationary points; masses per role."""
+def mep_reaction(
+    engine,
+    store=None,
+    masses=(None, None, None),
+    freq_scale=1.0,
+    isomers=(1, 1, 1),
+):
+    """H2 + H on LEPS with exact stationary points; masses and isomers per role."""
     h2_masses, h_masses, ts_masses = masses
+    h2_isomers, h_isomers, ts_isomers = isomers
     h2 = Molecule(
-        ["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], masses=h2_masses, units="bohr"
+        ["H", "H"],
+        [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]],
+        masses=h2_masses,
+        optical_isomers=h2_isomers,
+        units="bohr",
     )
-    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, masses=h_masses, units="bohr")
-    ts = collinear_h3(1.6, 1.9, masses=ts_masses)
+    h = Molecule(
+        ["H"],
+        [[0.0, 0.0, 0.0]],
+        mult=2,
+        masses=h_masses,
+        optical_isomers=h_isomers,
+        units="bohr",
+    )
+    ts = collinear_h3(1.6, 1.9, masses=ts_masses).replace(optical_isomers=ts_isomers)
     return Reaction(
         [h2, h],
         ts,
@@ -1404,3 +1422,92 @@ def test_path_tunneling_details():
 def test_short_default_path_warns():
     with pytest.warns(UserWarning, match="tunneling: the path ends"):
         mep_reaction(LEPSEngine()).rates(300.0, tunneling="zct")
+
+
+# Optical isomers
+
+
+def rates_with(isomers, **kwargs):
+    rxn = mep_reaction(LEPSEngine(), isomers=isomers)
+    return rxn.rates([300.0, 1000.0], **kwargs)
+
+
+def test_achiral_species_change_nothing():
+    plain = mep_reaction(LEPSEngine()).rates(
+        [300.0, 1000.0], theory="cvt", tunneling="sct"
+    )
+    unit = rates_with((1, 1, 1), theory="cvt", tunneling="sct")
+    np.testing.assert_allclose(plain.k, unit.k, rtol=1e-13)
+    np.testing.assert_allclose(plain.k_tst, unit.k_tst, rtol=1e-13)
+    np.testing.assert_allclose(plain.kappa, unit.kappa, rtol=1e-13)
+
+
+def test_chiral_transition_state_doubles_the_rate():
+    base = rates_with((1, 1, 1), tunneling="eckart")
+    chiral = rates_with((1, 1, 2), tunneling="eckart")
+    np.testing.assert_allclose(chiral.k, 2.0 * base.k, rtol=1e-12)
+    np.testing.assert_allclose(chiral.k_tst, 2.0 * base.k_tst, rtol=1e-12)
+    np.testing.assert_array_equal(chiral.kappa, base.kappa)
+    assert chiral.barrier_kcal == base.barrier_kcal
+
+
+def test_chiral_reactant_halves_the_rate():
+    base = rates_with((1, 1, 1))
+    chiral = rates_with((2, 1, 1))
+    np.testing.assert_allclose(chiral.k, 0.5 * base.k, rtol=1e-12)
+
+
+def test_chiral_reactant_and_transition_state_cancel():
+    base = rates_with((1, 1, 1))
+    both = rates_with((2, 1, 2))
+    np.testing.assert_allclose(both.k, base.k, rtol=1e-12)
+
+
+def test_chiral_transition_state_in_variational_details():
+    base = rates_with((1, 1, 1), theory="cvt")
+    chiral = rates_with((1, 1, 2), theory="cvt")
+    assert base.cvt is not None
+    assert chiral.cvt is not None
+    np.testing.assert_allclose(chiral.cvt.k, 2.0 * base.cvt.k, rtol=1e-12)
+    np.testing.assert_allclose(
+        np.exp(chiral.cvt.ln_k_gt), 2.0 * np.exp(base.cvt.ln_k_gt), rtol=1e-12
+    )
+    np.testing.assert_array_equal(chiral.cvt.s_star, base.cvt.s_star)
+    lower = BOLTZMANN_AU * np.array([300.0, 1000.0]) * np.log(2.0)
+    np.testing.assert_allclose(
+        base.cvt.delta_g_star - chiral.cvt.delta_g_star, lower, rtol=1e-9
+    )
+
+
+@pytest.mark.parametrize("theory", ["icvt", "muvt"])
+def test_chiral_transition_state_with_icvt_and_muvt(theory):
+    base = rates_with((1, 1, 1), theory=theory)
+    chiral = rates_with((1, 1, 2), theory=theory)
+    np.testing.assert_allclose(chiral.k, 2.0 * base.k, rtol=1e-12)
+
+
+def test_path_degeneracy():
+    rxn = mep_reaction(LEPSEngine(), isomers=(1, 1, 2))
+    # H2 has sigma 1 here, the transition state has sigma 1 and 2 isomers.
+    assert rxn.path_degeneracy == 2.0
+    h2 = Molecule(
+        ["H", "H"],
+        [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]],
+        symmetry_number=12,
+        units="bohr",
+    )
+    h = Molecule(["H"], [[0.0, 0.0, 0.0]], mult=2, units="bohr")
+    ts = collinear_h3(1.6, 1.9).replace(optical_isomers=2)
+    full = Reaction([h2, h], ts, LEPSEngine())
+    assert full.path_degeneracy == 24.0
+
+
+def test_changing_the_optical_isomers_is_free():
+    store = MemoryStore()
+    engine = CountingEngine()
+    mep_reaction(engine, store=store).rates(300.0, theory="cvt")
+    runs = sum(engine.calls.values())
+    again = CountingEngine()
+    mep_reaction(again, store=store, isomers=(1, 1, 2)).rates(300.0, theory="cvt")
+    assert runs > 0
+    assert sum(again.calls.values()) == 0

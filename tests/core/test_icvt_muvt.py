@@ -309,3 +309,32 @@ def test_minimum_without_a_parabola_vertex_stays_at_the_point():
         )
     assert s_star[0] == 0.0
     assert ln_star[0] == -np.inf
+
+
+# Optical isomers
+
+
+def test_optical_factor_scales_icvt_and_muvt():
+    path = moving_path()
+    for rate in (icvt_rate, muvt_rate):
+        base = rate(reactants(), path, T_GRID, products=products())
+        tripled = rate(
+            reactants(), path, T_GRID, products=products(), optical_factor=3.0
+        )
+        np.testing.assert_allclose(tripled.k, 3.0 * base.k, rtol=1e-12)
+        np.testing.assert_array_equal(tripled.s_star, base.s_star)
+        assert tripled.e_th == base.e_th
+        assert tripled.v_max == base.v_max
+
+
+def test_optical_factor_scales_icvt_details_and_the_muvt_sum_of_states():
+    path = moving_path()
+    base = icvt_rate(reactants(), path, T_GRID)
+    tripled = icvt_rate(reactants(), path, T_GRID, optical_factor=3.0)
+    np.testing.assert_allclose(
+        np.exp(tripled.ln_k_igt), 3.0 * np.exp(base.ln_k_igt), rtol=1e-12
+    )
+    np.testing.assert_array_equal(tripled.f, base.f)
+    base_mu = muvt_rate(reactants(), path, T_GRID)
+    tripled_mu = muvt_rate(reactants(), path, T_GRID, optical_factor=3.0)
+    np.testing.assert_allclose(tripled_mu.n_min, 3.0 * base_mu.n_min, rtol=1e-12)

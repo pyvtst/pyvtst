@@ -82,6 +82,8 @@ did you mean 'mult'?`. Array indices (in `T` or `internals`) count from 0.
 | `store` | string | in memory | Path of the HDF5 result store (needs `hdf5`) |
 | `freq_scale` | number | 1.0 | Frequency scale factor; see [Frequency scaling](scaling.md) |
 
+A file has either one `[ts]` table or `[channels.<name>]` tables.
+
 ### `[reactants.r1]`, `[ts]`, `[products.p1]`
 
 Reactants are numbered tables `[reactants.r1]` and, for a bimolecular
@@ -100,6 +102,7 @@ first.
 | `charge` | integer | 0 | Total charge |
 | `mult` | integer | 1 | Spin multiplicity |
 | `symmetry_number` | integer | 1 | Rotational symmetry number |
+| `optical_isomers` | integer | 1 | 2 for a chiral species, 1 otherwise; see [Molecules](molecules.md#symmetry-numbers-and-optical-isomers) |
 | `masses` | array of numbers | standard isotopes | Atomic masses in amu, one per atom |
 | `xyz` | string | | Inline geometry: one `symbol x y z` line per atom |
 | `units` | string | `"angstrom"` | Unit of `xyz`: `"angstrom"` or `"bohr"` |
@@ -108,6 +111,24 @@ first.
 Give exactly one of `xyz` and `file`. Inline blocks have no atom-count or
 comment line. A molecule read from a file takes the file's comment line as its
 name unless `name` is set.
+
+### `[channels.<name>]`
+
+For a reaction with [several channels](channels.md) from the same reactants,
+write one `[channels.<name>]` table for each channel, in place of `[ts]` and
+`[products]`. A file with `[channels]` must not have `[ts]` or `[products]`. A
+channel name starts with a letter and has only letters, digits, `_` and `-`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `[channels.<name>.ts]` | molecule table | required | The channel's transition-state guess |
+| `[channels.<name>.products.p1]`, … | molecule tables | none | The channel's products |
+| `[channels.<name>.mep]` | table | the top-level `[mep]` | The channel's path settings; they replace `[mep]` as a whole |
+
+A channel molecule without `name` is named after the channel and its key, for
+example `addition.ts` or `addition.p1`. All channels share the reactants, the
+engine, the optimizer, `[high_level]`, the store and `freq_scale`. Each job
+gives one result with all channels, their sum and the branching ratios.
 
 ### `[engine]` and `[optimizer]`
 
@@ -216,6 +237,21 @@ The path is computed when `[mep]` is present or a job needs one (CVT, ICVT,
 | `arrhenius` | string | `"none"` | Fit k(T) to `"arrhenius"` or `"modified"` ([Arrhenius fits](arrhenius.md)); needs 2 or 3 distinct temperatures |
 | `high_level_points` | integer or array of numbers | 3 | With `[high_level]` and a job that needs a path: HL points on each side of the TS, or s values in bohr (non-zero) |
 | `ispe_range` | number > 0 | from the LL barrier | With `[high_level]` and a job that needs a path: range L of the ISPE coordinate, in bohr |
+| `[rates.overrides.<name>]` | table | none | With `[channels]`: `theory`, `tunneling`, `high_level_points` and `ispe_range` for the channel `<name>` only |
+
+In a file with channels, the shared `high_level_points` and `ispe_range` apply
+only to the channels whose calculation needs a path:
+
+```toml
+[[rates]]
+T = [300, 500, 1000]
+theory = "cvt"
+tunneling = "sct"
+
+[rates.overrides.addition]
+theory = "muvt"
+tunneling = "none"
+```
 
 ## Paths
 
@@ -229,8 +265,15 @@ directory.
 a header with the pyvtst version and date, the input file verbatim, the
 settings with every default filled in, the stationary points (energy in
 hartree, geometry in Ångström, frequencies in cm⁻¹ with imaginary ones marked
-`i`), the ZPE-corrected barrier, the reaction path, one rate table per job
-(followed by its Arrhenius fit when `arrhenius` is set), the warnings, and a last line `pyvtst finished normally`.
+`i`), the ZPE-corrected barrier with the reaction-path degeneracy L, the reaction
+path, one rate table per job (followed by its Arrhenius fit when `arrhenius`
+is set), the warnings, and a last line `pyvtst finished normally`.
+
+For a file with channels, the report lists the reactants one time, then the
+transition state and products of each channel. It gives the barrier, L and
+the path of each channel. Each job has the rate table of each channel, then
+the total and the branching ratios. With `arrhenius`, the report gives the fit
+of the total and the fits of the channels.
 
 When the run computes a reaction path, its geometries go to `h3_mep.xyz` next
 to the report (`run1_mep.xyz` for `-o run1.out`): one frame per path point in
@@ -238,7 +281,8 @@ order of s, in Ångström. Each comment line reads
 `index=… s_bohr=… energy_hartree=… v_mep_kcal_mol=…`, with V_MEP relative to
 the reactants, so the file opens as an animation in Avogadro, VMD or Jmol, and
 `ase.io.read("h3_mep.xyz", index=":")` puts the values in each frame's
-`atoms.info`.
+`atoms.info`. For a file with channels, each channel with a path gets its own
+file, for example `c6h6_oh_addition_mep.xyz`.
 
 ## Exit codes
 

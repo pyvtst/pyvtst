@@ -53,6 +53,7 @@ def only_error(errors, fragment):
 def test_minimal_valid_input(write):
     spec = load(write(PYSCF_INPUT))
     assert len(spec.reactants) == 2
+    assert spec.ts is not None
     assert spec.ts.n_atoms == 3
     assert spec.products is None
     assert spec.optimizer is None
@@ -351,6 +352,7 @@ def test_wrong_mass_count(write):
 def test_default_names(write):
     spec = load(write(PYSCF_INPUT))
     assert [m.name for m in spec.reactants] == ["r1", "r2"]
+    assert spec.ts is not None
     assert spec.ts.name == "ts"
 
 
@@ -705,7 +707,7 @@ def test_invalid_points(write, value):
 
 
 def test_documented_high_level_table_loads(write):
-    example, _, _, high_level = toml_blocks(DOCS / "docs/user/inputfile.md")
+    example, _, _, high_level, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
     assert "[high_level]" in high_level
     head, rest = example.split("[engine]")
     _, tail = rest.split("[optimizer]")

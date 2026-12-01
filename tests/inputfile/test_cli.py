@@ -8,6 +8,7 @@ from datetime import datetime
 import pytest
 
 import pyvtst
+from pyvtst import RateResult
 from pyvtst.inputfile import load, run
 from pyvtst.inputfile.build import RunLog
 from pyvtst.inputfile.cli import main
@@ -169,6 +170,7 @@ def test_successful_run_report(write, registry, tmp_path):
     frequencies = ts_part.split("frequencies")[1]
     assert frequencies.count("i") == 1
 
+    assert isinstance(result, RateResult)
     assert f"{result.barrier_kcal:.4f} kcal/mol" in report
     assert result.table() in report
     assert section(report, "WARNINGS") == ["none", ""]
@@ -223,6 +225,7 @@ def test_dual_level_report(write, tmp_path):
     path = write(dual_level_text(rates))
     (result,) = run(path, output=tmp_path / "h3.out", registry=registry)
     report = (tmp_path / "h3.out").read_text()
+    assert isinstance(result, RateResult)
     dual = result.dual_level
     assert dual is not None
     assert dual.correction is not None
@@ -264,6 +267,7 @@ def test_dual_level_job_without_a_path_has_no_ispe_table(write, tmp_path):
     path = write(dual_level_text('[[rates]]\nT = 300\ntunneling = "wigner"\n'))
     (result,) = run(path, output=tmp_path / "h3.out", registry=registry)
     report = (tmp_path / "h3.out").read_text()
+    assert isinstance(result, RateResult)
     assert result.dual_level is not None
     assert result.dual_level.correction is None
     assert "ISPE" not in report
