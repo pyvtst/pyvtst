@@ -130,10 +130,11 @@ def _direction(
         )
     normal = cross / np.linalg.norm(cross)
     m = np.cross(normal, u)
-    return (
+    return np.asarray(
         -math.cos(theta) * u
         + math.sin(theta) * math.cos(phi) * m
-        + math.sin(theta) * math.sin(phi) * normal
+        + math.sin(theta) * math.sin(phi) * normal,
+        dtype=np.float64,
     )
 
 
