@@ -15,11 +15,12 @@ concurrency:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     env:
       # Multithreaded DFT grid sums change rounding from run to run, enough to
@@ -33,19 +34,26 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
+      # PySCF publishes no Windows wheels, and its sdist needs a C toolchain.
+      # The PySCF tests skip when PySCF is not installed.
       - name: Install with all extras
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-extras ${{ runner.os == 'Windows' && '--no-extra pyscf' || '' }}
+      # Lint, type and import checks give the same result on all platforms.
       - name: Lint
+        if: runner.os == 'Linux'
         run: |
           uv run ruff check
           uv run ruff format --check
       - name: Type-check
+        if: runner.os == 'Linux'
         run: uv run mypy
       - name: Check import contracts
+        if: runner.os == 'Linux'
         run: uv run lint-imports
       - name: Run tests
         run: uv run pytest --cov --cov-branch --cov-report=xml --cov-fail-under=90
       - name: Upload coverage reports to Codecov
+        if: runner.os == 'Linux'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
