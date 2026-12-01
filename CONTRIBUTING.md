@@ -68,6 +68,11 @@ uv run pytest                           # coverage must stay at or above 90%
 published results and are skipped by default. Run them with
 `uv run pytest -m slow`.
 
+pytest-xdist runs the tests in parallel, with one worker for each CPU. To
+debug a test in one process, add `-n 0`. A test parameter id must be the
+same in each worker, so do not use `ids=repr` for objects without a fixed
+`repr`.
+
 CI also builds the documentation and fails on any Sphinx warning, so a
 docstring with broken markup fails the build. Check it locally with:
 
