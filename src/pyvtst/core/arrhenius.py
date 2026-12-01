@@ -13,7 +13,9 @@ solve with no starting guess.
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 import numpy as np
@@ -100,6 +102,95 @@ class ArrheniusFit:
             lines.append(f"  T_ref = {self.T_ref:g} K")
         lines.append(
             f"  fitted over {self.T_min:g}-{self.T_max:g} K, "
+            f"max deviation {100 * self.max_rel_dev:.2f}%"
+        )
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True, eq=False)
+class MultiArrheniusFit:
+    """The sum of one Arrhenius fit for each reaction channel.
+
+    Attributes:
+        fits: Read-only mapping from each channel name, in order, to its fit.
+        model: The model of every channel fit.
+        units: Unit of k, or ``None`` when not known.
+        T_min: Lowest fitted temperature in K.
+        T_max: Highest fitted temperature in K.
+        max_rel_dev: Largest ``abs(sum of fits / k - 1)`` over the fitted
+            temperatures, where k is the total rate constant.
+
+    The deviation of the sum is never larger than the largest deviation of a
+    channel fit, so the sum gives no poor-fit warning of its own; each channel
+    fit already warns.
+    """
+
+    fits: Mapping[str, ArrheniusFit]
+    model: str
+    units: str | None
+    T_min: float
+    T_max: float
+    max_rel_dev: float
+
+    @classmethod
+    def from_fits(
+        cls, fits: Mapping[str, ArrheniusFit], T: npt.ArrayLike, k: npt.ArrayLike
+    ) -> MultiArrheniusFit:
+        """Combine channel fits of the same model and unit, fitted at ``T``.
+
+        ``k`` is the total rate constant at ``T``, which the fits sum to.
+
+        Raises:
+            ValueError: No fits, fits of different models or units, or ``T``
+                and ``k`` that are not 1-D arrays of equal length.
+        """
+        ordered = dict(fits)
+        if not ordered:
+            raise ValueError("fits: expected at least one channel fit")
+        first = next(iter(ordered.values()))
+        for name, fit in ordered.items():
+            if fit.model != first.model or fit.units != first.units:
+                raise ValueError(
+                    f"fits: channel {name!r} has model {fit.model!r} and units "
+                    f"{fit.units!r}, expected {first.model!r} and {first.units!r}"
+                )
+        t = np.asarray(T, dtype=np.float64)
+        total = np.asarray(k, dtype=np.float64)
+        if t.ndim != 1 or t.shape != total.shape:
+            raise ValueError(
+                f"T and k must be 1-D of equal length, got shapes {t.shape} "
+                f"and {total.shape}"
+            )
+        summed = sum(fit(t) for fit in ordered.values())
+        return cls(
+            fits=MappingProxyType(ordered),
+            model=first.model,
+            units=first.units,
+            T_min=float(np.min(t)),
+            T_max=float(np.max(t)),
+            max_rel_dev=float(np.max(np.abs(summed / total - 1.0))),
+        )
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The channel names, in order."""
+        return tuple(self.fits)
+
+    def __getitem__(self, name: str) -> ArrheniusFit:
+        return self.fits[name]
+
+    def __call__(self, T: npt.ArrayLike) -> FloatArray:
+        """Return the sum of the channel fits at temperatures ``T`` (K)."""
+        t = np.asarray(T, dtype=np.float64)
+        return np.asarray(sum(fit(t) for fit in self.fits.values()))
+
+    def __str__(self) -> str:
+        lines = [f"Sum of {len(self.fits)} channel fits ({self.model})"]
+        for name, fit in self.fits.items():
+            lines.append(f"channel {name}:")
+            lines.extend("  " + line for line in str(fit).splitlines())
+        lines.append(
+            f"sum fitted over {self.T_min:g}-{self.T_max:g} K, "
             f"max deviation {100 * self.max_rel_dev:.2f}%"
         )
         return "\n".join(lines)
