@@ -13,6 +13,7 @@ from pyvtst.optimizers import GaussianOptimizer
 from pyvtst.ports import ConvergenceError, EngineError, Optimizer
 from pyvtst.stores import MemoryStore
 from tests.fakes.leps import LEPSEngine, collinear_h3, saddle_distance
+from tests.fakes.program import python_program
 
 
 @pytest.fixture
@@ -211,9 +212,7 @@ def test_steps_exceeded_mode(optimizer, engine, monkeypatch):
 
 
 def test_not_converged_without_a_readable_geometry(engine, fake_gaussian, tmp_path):
-    broken = tmp_path / "formchk"
-    broken.write_text("#!/bin/sh\nexit 1\n")
-    broken.chmod(0o755)
+    broken = python_program(tmp_path / "formchk", "raise SystemExit(1)")
     optimizer = GaussianOptimizer(max_cycles=1, formchk=broken)
     with pytest.raises(ConvergenceError) as info:
         optimizer.minimize(h2(3.0), engine)
@@ -233,25 +232,24 @@ def test_timeout(engine, monkeypatch, fake_gaussian):
 
 
 def fake_script(tmp_path, name, body):
-    path = tmp_path / name
-    path.write_text("#!/bin/sh\n" + body)
-    path.chmod(0o755)
-    return path
+    return python_program(tmp_path / name, body)
+
+
+NORMAL_LOG = "open('job.log', 'w').write(' Normal termination\\n')\n"
+STATIONARY_LOG = (
+    "open('job.log', 'w').write(' Stationary point found.\\n Normal termination\\n')\n"
+)
 
 
 def test_normal_termination_without_stationary_point(engine, tmp_path):
-    g16 = fake_script(tmp_path, "g16", "echo ' Normal termination' > job.log\n")
+    g16 = fake_script(tmp_path, "g16", NORMAL_LOG)
     optimizer = GaussianOptimizer(executable=g16)
     with pytest.raises(EngineError, match="no stationary point"):
         optimizer.minimize(h2(), engine)
 
 
 def test_missing_checkpoint(engine, tmp_path):
-    g16 = fake_script(
-        tmp_path,
-        "g16",
-        "printf ' Stationary point found.\\n Normal termination\\n' > job.log\n",
-    )
+    g16 = fake_script(tmp_path, "g16", STATIONARY_LOG)
     optimizer = GaussianOptimizer(executable=g16)
     with pytest.raises(EngineError, match=r"no job\.chk"):
         optimizer.minimize(h2(), engine)
@@ -259,15 +257,11 @@ def test_missing_checkpoint(engine, tmp_path):
 
 def test_unreadable_result(engine, tmp_path):
     g16 = fake_script(
-        tmp_path,
-        "g16",
-        "printf ' Stationary point found.\\n Normal termination\\n' > job.log\n"
-        "touch job.chk\n",
+        tmp_path, "g16", STATIONARY_LOG + "open('job.chk', 'w').close()\n"
     )
     header = f"{'Atomic numbers':<40}   I   N=           2"
-    formchk = fake_script(
-        tmp_path, "formchk", f"printf 't\\nt\\n{header}\\n 8 8\\n' > job.fchk\n"
-    )
+    fchk = f"t\nt\n{header}\n 8 8\n"
+    formchk = fake_script(tmp_path, "formchk", f"open('job.fchk', 'w').write({fchk!r})")
     optimizer = GaussianOptimizer(executable=g16, formchk=formchk)
     with pytest.raises(EngineError, match=r"job\.fchk: atomic numbers"):
         optimizer.minimize(h2(), engine)

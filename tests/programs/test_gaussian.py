@@ -20,6 +20,7 @@ from pyvtst.programs.gaussian import (
     parse_fchk,
     run_job,
 )
+from tests.fakes.program import python_program
 
 # --- keywords ----------------------------------------------------------------
 
@@ -373,18 +374,18 @@ def test_job_timeout(settings, monkeypatch):
 
 
 def script(tmp_path, name, body):
-    path = tmp_path / name
-    path.write_text("#!/bin/sh\n" + body)
-    path.chmod(0o755)
-    return str(path)
+    return str(python_program(tmp_path / name, body))
 
 
 @pytest.mark.parametrize(
     ("body", "failure"),
     [
-        ("exit 3\n", "Gaussian exited with status 3"),
-        ("exit 0\n", "Gaussian wrote no job.log"),
-        ("echo running > job.log\n", "does not report a normal termination"),
+        ("raise SystemExit(3)\n", "Gaussian exited with status 3"),
+        ("", "Gaussian wrote no job.log"),
+        (
+            "open('job.log', 'w').write('running\\n')\n",
+            "does not report a normal termination",
+        ),
     ],
 )
 def test_job_failures(tmp_path, body, failure):
@@ -402,23 +403,28 @@ def test_job_that_cannot_start(tmp_path):
 
 
 def test_failure_without_output_has_no_tail(tmp_path):
-    settings = RunSettings(script(tmp_path, "g16", "exit 1\n"), "/x")
+    settings = RunSettings(script(tmp_path, "g16", "raise SystemExit(1)\n"), "/x")
     result = run_job(settings, deck(H2, FORCE_JOB, keywords=""), "force")
     assert result.describe("failed") == "failed"
 
 
-NORMAL_G16 = "echo ' Normal termination' > job.log\n"
+NORMAL_G16 = "open('job.log', 'w').write(' Normal termination\\n')\n"
+TOUCH_CHK = "open('job.chk', 'w').close()\n"
 
 
 @pytest.mark.parametrize(
     ("g16", "formchk", "failure"),
     [
-        (NORMAL_G16, "exit 0\n", "Gaussian wrote no job.chk"),
-        (NORMAL_G16 + "touch job.chk\n", "echo boom; exit 2\n", "formchk failed: boom"),
-        (NORMAL_G16 + "touch job.chk\n", "exit 2\n", "formchk failed"),
+        (NORMAL_G16, "", "Gaussian wrote no job.chk"),
         (
-            NORMAL_G16 + "touch job.chk\n",
-            "echo 'garbage' > job.fchk\necho x >> job.fchk\necho y >> job.fchk\n",
+            NORMAL_G16 + TOUCH_CHK,
+            "print('boom')\nraise SystemExit(2)\n",
+            "formchk failed: boom",
+        ),
+        (NORMAL_G16 + TOUCH_CHK, "raise SystemExit(2)\n", "formchk failed"),
+        (
+            NORMAL_G16 + TOUCH_CHK,
+            "open('job.fchk', 'w').write('garbage\\nx\\ny\\n')\n",
             "cannot read job.fchk",
         ),
     ],

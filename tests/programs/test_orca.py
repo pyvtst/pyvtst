@@ -1,7 +1,6 @@
 """ORCA keywords and blocks, result files and job runs."""
 
 import re
-import sys
 import tempfile
 from typing import Any
 
@@ -22,6 +21,7 @@ from pyvtst.programs.orca import (
     run_job,
     xyz_coordinates,
 )
+from tests.fakes.program import python_program
 
 # --- keywords ----------------------------------------------------------------
 
@@ -449,10 +449,7 @@ def test_failure_detection(status, log, err, needle):
 
 
 def make_orca(tmp_path, body):
-    path = tmp_path / "orca"
-    path.write_text(f"#!{sys.executable}\n{body}\n")
-    path.chmod(0o755)
-    return str(path)
+    return str(python_program(tmp_path / "orca", body))
 
 
 SUCCESS = f"""

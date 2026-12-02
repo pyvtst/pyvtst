@@ -1,6 +1,6 @@
 """A stand-in for ORCA 6, backed by the analytic LEPS surface.
 
-:func:`install` writes an executable script, ``orca``, that runs
+:func:`install` writes an executable program, ``orca``, that runs
 :func:`orca_main` with the current interpreter.
 
 Fake ``orca job.inp`` reads the deck and evaluates the LEPS surface at its
@@ -42,6 +42,7 @@ from typing import Any
 
 from pyvtst.core.units import BOHR_TO_ANGSTROM
 from tests.fakes.gaussian import GRADIENT_TOLERANCE, MAX_STEP, _internal_projector
+from tests.fakes.program import python_program
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -82,20 +83,16 @@ class FakeOrca:
 
 
 def install(directory: Path) -> FakeOrca:
-    """Write an executable fake ``orca`` script into ``directory``."""
+    """Write an executable fake ``orca`` program into ``directory``."""
     directory.mkdir(parents=True, exist_ok=True)
     calls = directory / "calls.jsonl"
-    path = directory / "orca"
-    path.write_text(
-        f"#!{sys.executable}\n"
+    source = (
         "import sys\n"
         f"sys.path.insert(0, {str(ROOT)!r})\n"
         "from tests.fakes.orca import orca_main\n"
-        f"sys.exit(orca_main(sys.argv[1:], {str(calls)!r}))\n",
-        encoding="utf-8",
+        f"sys.exit(orca_main(sys.argv[1:], {str(calls)!r}))"
     )
-    path.chmod(0o755)
-    return FakeOrca(path, calls)
+    return FakeOrca(python_program(directory / "orca", source), calls)
 
 
 # --- deck --------------------------------------------------------------------

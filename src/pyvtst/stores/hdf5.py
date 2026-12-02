@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import time
 import uuid
 from collections.abc import Iterator, Mapping
@@ -134,7 +133,7 @@ class HDF5Store:
         with self._open("a") as f:
             if self._check(f):
                 _init(f)
-            self._backup_once()
+            self._backup_once(f)
             _clear(f, _STAGING)
             _clear(f, _TRASH)
             uid = uuid.uuid4().hex
@@ -226,15 +225,21 @@ class HDF5Store:
             )
         return message
 
-    def _backup_once(self) -> None:
+    def _backup_once(self, f: Any) -> None:
         # Called with the file open for writing, so this process holds the
         # exclusive lock and no other writer is mid-write: the copy is whole.
+        # The copy is read through the open file ``f``. On Windows the lock
+        # also stops reads through other handles, so a byte copy fails.
         if not self.backup:
             return
         tag = (os.getpid(), os.path.realpath(self.path))
         if tag in _backed_up:
             return
-        shutil.copy2(self.path, self.path + ".bak")
+        with self._h5py.File(self.path + ".bak", "w") as copy:
+            for name, value in f.attrs.items():
+                copy.attrs[name] = value
+            for name in f:
+                f.copy(f[name], copy, name=name)
         _backed_up.add(tag)
 
 

@@ -13,6 +13,7 @@ from pyvtst.optimizers import OrcaOptimizer
 from pyvtst.ports import ConvergenceError, EngineError, Optimizer
 from pyvtst.stores import MemoryStore
 from tests.fakes.leps import LEPSEngine, collinear_h3, saddle_distance
+from tests.fakes.program import python_program
 
 
 @pytest.fixture
@@ -93,10 +94,7 @@ def test_invalid_settings(fake_orca, kwargs, match):
 def test_environment_variable_takes_precedence_over_path(
     fake_orca, tmp_path, monkeypatch
 ):
-    other = tmp_path / "path" / "orca"
-    other.parent.mkdir()
-    other.write_text("#!/bin/sh\nexit 1\n")
-    other.chmod(0o755)
+    other = python_program(tmp_path / "path" / "orca", "raise SystemExit(1)")
     monkeypatch.setenv("PATH", str(other.parent))
     assert OrcaOptimizer()._settings.orca == str(fake_orca.orca.resolve())
 
@@ -273,10 +271,7 @@ def test_timeout(engine, monkeypatch, fake_orca):
 
 
 def fake_script(tmp_path, body):
-    path = tmp_path / "orca"
-    path.write_text(f"#!{sys.executable}\n{body}")
-    path.chmod(0o755)
-    return path
+    return python_program(tmp_path / "orca", body)
 
 
 NORMAL = "print('Program Version 6.0.1')\n"
