@@ -105,12 +105,26 @@ first.
 | `optical_isomers` | integer | 1 | 2 for a chiral species, 1 otherwise; see [Molecules](molecules.md#symmetry-numbers-and-optical-isomers) |
 | `masses` | array of numbers | standard isotopes | Atomic masses in amu, one per atom |
 | `xyz` | string | | Inline geometry: one `symbol x y z` line per atom |
-| `units` | string | `"angstrom"` | Unit of `xyz`: `"angstrom"` or `"bohr"` |
+| `zmatrix` | string | | Inline [Z-matrix](molecules.md#z-matrices); its angles are in degrees |
+| `units` | string | `"angstrom"` | Unit of `xyz` and of the distances in `zmatrix`: `"angstrom"` or `"bohr"` |
 | `file` | string | | Path of an XYZ file (always in Ångström) |
 
-Give exactly one of `xyz` and `file`. Inline blocks have no atom-count or
-comment line. A molecule read from a file takes the file's comment line as its
-name unless `name` is set.
+Give exactly one of `xyz`, `zmatrix` and `file`. Inline `xyz` blocks have no
+atom-count or comment line. A `zmatrix` has no dummy atoms in the molecule, so
+`masses` gives one mass for each real atom. A molecule read from a file takes
+the file's comment line as its name unless `name` is set.
+
+```toml
+[ts]
+name = "H2O guess"
+zmatrix = """
+O
+H 1 roh
+H 1 roh 2 104.5
+
+roh = 0.96
+"""
+```
 
 ### `[channels.<name>]`
 

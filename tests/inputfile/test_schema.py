@@ -9,7 +9,7 @@ import pytest
 from pyvtst.core.units import ANGSTROM_TO_BOHR
 from pyvtst.inputfile import DEFAULT_REGISTRY, Field, InputError, load
 from pyvtst.inputfile.schema import _convert
-from pyvtst.io import read_xyz
+from pyvtst.io import from_zmatrix, read_xyz
 from tests.inputfile.conftest import PYSCF_INPUT
 
 TS_INLINE = '''[ts]
@@ -286,18 +286,72 @@ def test_geometry_from_xyz_file(write, tmp_path):
     assert spec.ts.name == "H3 guess"
 
 
-def test_both_geometry_sources(write):
-    write("3\n\nH 0 0 0\nH 1 0 0\nH 2 0 0\n", "h3.xyz")
-    text = replace_ts(TS_INLINE.replace("mult = 2", 'mult = 2\nfile = "h3.xyz"'))
+WATER_ZMATRIX = "O\nH 1 0.96\nH 1 0.96 2 104.5"
+ACETYLENE_ZMATRIX = "C\nC 1 1.20\nX 2 1.0 1 90\nH 2 1.06 3 90 1 180\nH 1 1.06 2 180 3 0"
+
+
+def zmatrix_ts(zmatrix, extra="", reactant=None):
+    """A unimolecular input whose r1 and [ts] come from Z-matrices."""
+    block = 'zmatrix = """\n{}\n"""\n'
+    return (
+        '[engine]\ntype = "pyscf"\nmethod = "B3LYP"\nbasis = "def2-SVP"\n\n'
+        f"[reactants.r1]\n{block.format(reactant or zmatrix)}\n"
+        f"[ts]\n{block.format(zmatrix)}{extra}\n"
+        "[[rates]]\nT = 300\n"
+    )
+
+
+def test_geometry_from_a_zmatrix(write):
+    spec = load(write(zmatrix_ts(WATER_ZMATRIX)))
+    assert spec.ts == from_zmatrix(WATER_ZMATRIX, name="ts")
+
+
+def test_zmatrix_in_bohr(write):
+    spec = load(write(zmatrix_ts("H\nH 1 1.4", 'units = "bohr"\n')))
+    assert spec.ts is not None
+    np.testing.assert_allclose(spec.ts.coords[1], [0, 0, 1.4], rtol=0, atol=1e-12)
+
+
+def test_malformed_zmatrix_line(write):
+    text = zmatrix_ts("H\nH 1", reactant="H\nH 1 0.74")
+    error = only_error(load_errors(write, text), "ts.zmatrix: line 2:")
+    assert "'H 1'" in error
+
+
+def test_masses_count_the_real_atoms_of_a_zmatrix(write):
+    spec = load(write(zmatrix_ts(ACETYLENE_ZMATRIX, "masses = [12, 12, 1, 1]\n")))
+    assert spec.ts is not None
+    np.testing.assert_array_equal(spec.ts.masses, [12, 12, 1, 1])
     only_error(
-        load_errors(write, text), "ts: exactly one of 'xyz' and 'file' is required"
+        load_errors(
+            write, zmatrix_ts(ACETYLENE_ZMATRIX, "masses = [12, 12, 1, 1, 1]\n")
+        ),
+        "ts.masses: the molecule has 4 atoms but 5 masses are given",
+    )
+
+
+@pytest.mark.parametrize(
+    "keys", [("xyz", "file"), ("xyz", "zmatrix"), ("zmatrix", "file")]
+)
+def test_both_geometry_sources(write, keys):
+    write("3\n\nH 0 0 0\nH 1 0 0\nH 2 0 0\n", "h3.xyz")
+    sources = {
+        "xyz": 'xyz = "H 0 0 0"',
+        "zmatrix": 'zmatrix = "H"',
+        "file": 'file = "h3.xyz"',
+    }
+    text = replace_ts("[ts]\nmult = 2\n" + "\n".join(sources[k] for k in keys) + "\n")
+    only_error(
+        load_errors(write, text),
+        "ts: exactly one of 'xyz', 'zmatrix' and 'file' is required",
     )
 
 
 def test_neither_geometry_source(write):
     text = replace_ts("[ts]\nmult = 2\n")
     only_error(
-        load_errors(write, text), "ts: exactly one of 'xyz' and 'file' is required"
+        load_errors(write, text),
+        "ts: exactly one of 'xyz', 'zmatrix' and 'file' is required",
     )
 
 
@@ -561,7 +615,7 @@ def test_documented_examples_load(write, doc):
 
 
 def test_documented_gaussian_tables_load(write):
-    example, gaussian, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
+    example, _zmatrix, gaussian, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
     head, rest = example.split("[engine]")
     _, tail = rest.split("[reactants.r1]")
     spec = load(write(head + gaussian + "\n[reactants.r1]" + tail))
@@ -571,7 +625,7 @@ def test_documented_gaussian_tables_load(write):
 
 
 def test_documented_orca_tables_load(write, fake_orca):
-    example, _, orca, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
+    example, _zmatrix, _, orca, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
     head, rest = example.split("[engine]")
     _, tail = rest.split("[reactants.r1]")
     spec = load(write(head + orca + "\n[reactants.r1]" + tail))
@@ -707,7 +761,9 @@ def test_invalid_points(write, value):
 
 
 def test_documented_high_level_table_loads(write):
-    example, _, _, high_level, *_ = toml_blocks(DOCS / "docs/user/inputfile.md")
+    example, _zmatrix, _, _, high_level, *_ = toml_blocks(
+        DOCS / "docs/user/inputfile.md"
+    )
     assert "[high_level]" in high_level
     head, rest = example.split("[engine]")
     _, tail = rest.split("[optimizer]")
