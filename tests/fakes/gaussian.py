@@ -31,7 +31,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from tests.fakes.program import python_program
+from tests.fakes.program import (
+    clear_calls,
+    python_program,
+    record_call,
+    recorded_calls,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,14 +53,11 @@ class FakeGaussian:
 
     g16: Path
     formchk: Path
-    calls_file: Path
+    calls_dir: Path
 
     def decks(self) -> list[str]:
         """The input deck of every fake ``g16`` call, in order."""
-        if not self.calls_file.is_file():
-            return []
-        lines = self.calls_file.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line) for line in lines]
+        return [str(deck) for deck in recorded_calls(self.calls_dir)]
 
     def routes(self) -> list[str]:
         """The route line of every call."""
@@ -66,13 +68,13 @@ class FakeGaussian:
         return len(self.decks())
 
     def reset(self) -> None:
-        self.calls_file.unlink(missing_ok=True)
+        clear_calls(self.calls_dir)
 
 
 def install(directory: Path) -> FakeGaussian:
     """Write executable fake ``g16`` and ``formchk`` programs into ``directory``."""
     directory.mkdir(parents=True, exist_ok=True)
-    calls = directory / "calls.jsonl"
+    calls = directory / "calls"
     paths = []
     for name, func in (("g16", "g16_main"), ("formchk", "formchk_main")):
         source = (
@@ -122,8 +124,7 @@ def _parse_deck(deck: str) -> tuple[str, int, int, list[str], list[list[float]]]
 def g16_main(argv: list[str], calls: str) -> int:
     deck_path = Path(argv[0])
     deck = deck_path.read_text(encoding="utf-8")
-    with open(calls, "a", encoding="utf-8") as f:
-        f.write(json.dumps(deck) + "\n")
+    record_call(calls, deck)
     log_path = deck_path.with_suffix(".log")
     mode = os.environ.get("FAKE_G16_MODE", "")
     route, charge, mult, symbols, coords = _parse_deck(deck)
