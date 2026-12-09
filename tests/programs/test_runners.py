@@ -142,7 +142,7 @@ def test_runner_protocol_and_check():
 
 def test_wall_time_used_up_before_a_command(tmp_path):
     mark = program(tmp_path, "mark", "open('ran.txt', 'w').write('x')")
-    outcome = LocalRunner().run(job(tmp_path, Command((mark,)), wall_time=1e-9))
+    outcome = LocalRunner().run(job(tmp_path, Command((mark,)), wall_time=0.0))
     assert outcome.timed_out
     assert outcome.statuses == ()
     assert not (tmp_path / "ran.txt").exists()
