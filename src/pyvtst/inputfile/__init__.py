@@ -45,6 +45,7 @@ def run(
     output: str | os.PathLike[str] | None = None,
     registry: Registry | None = None,
     *,
+    wait: bool = True,
     jobs: int | None = None,
 ) -> tuple[RateResult | MultiChannelResult, ...]:
     """Load an input file, run every rate job and return the results in order.
@@ -59,6 +60,9 @@ def run(
             raised, with everything that finished.
         registry: The engines and optimizers ``type`` may select. ``None``
             means :data:`DEFAULT_REGISTRY`.
+        wait: ``False`` submits the scheduler jobs that can start and stops
+            without a wait; a later run with the same file continues. It has no
+            effect without ``[scheduler]``.
         jobs: The largest number of engine and optimizer calls in progress at
             one time, at least 1. It replaces the file's ``jobs`` value. ``None``
             keeps the file's value.
@@ -69,12 +73,16 @@ def run(
     Raises:
         InputError: The file could not be loaded; nothing was computed.
         ValueError: ``jobs`` is not an integer of at least 1.
+        JobsPendingError: Scheduler jobs have not finished. The report lists
+            them; run again later.
     """
+    if not isinstance(wait, bool):
+        raise ValueError(f"wait: must be True or False, got {wait!r}")
     if jobs is not None:
         jobs = check_jobs(jobs)
     reg = DEFAULT_REGISTRY if registry is None else registry
     spec = load(path, reg)
-    log = execute(spec, reg, jobs=jobs)
+    log = execute(spec, reg, jobs=jobs, wait=wait)
     if output is not None:
         write_report(log, output)
     for message in log.warnings:

@@ -57,6 +57,8 @@ class AdapterEntry:
         energy_only: Lower-case ``method`` values that give energies only.
             Loading fails when ``[engine]`` selects one; ``[high_level]``
             accepts them.
+        accepts_runner: Whether the adapter runs an external program and
+            takes a ``runner``, so that ``[scheduler]`` applies to it.
     """
 
     fields: tuple[Field, ...]
@@ -65,17 +67,20 @@ class AdapterEntry:
     requires_engine: str | None = None
     shared_keys: tuple[str, ...] = ()
     energy_only: frozenset[str] = frozenset()
+    accepts_runner: bool = False
 
 
 @dataclass(frozen=True)
 class Registry:
-    """The engines and optimizers available to input files, by lower-case type."""
+    """The engines, optimizers and schedulers available to input files, by
+    lower-case type."""
 
     engines: Mapping[str, AdapterEntry]
     optimizers: Mapping[str, AdapterEntry]
+    schedulers: Mapping[str, AdapterEntry] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name in ("engines", "optimizers"):
+        for name in ("engines", "optimizers", "schedulers"):
             entries = {k.lower(): v for k, v in getattr(self, name).items()}
             object.__setattr__(self, name, MappingProxyType(entries))
 
@@ -86,6 +91,10 @@ class Registry:
     def with_optimizer(self, name: str, entry: AdapterEntry) -> Registry:
         """Return a copy with the optimizer ``name`` added or replaced."""
         return replace(self, optimizers={**self.optimizers, name.lower(): entry})
+
+    def with_scheduler(self, name: str, entry: AdapterEntry) -> Registry:
+        """Return a copy with the scheduler ``name`` added or replaced."""
+        return replace(self, schedulers={**self.schedulers, name.lower(): entry})
 
 
 def _build_pyscf(options: Mapping[str, Any]) -> Any:
@@ -192,6 +201,7 @@ def _gaussian_engine_entry() -> AdapterEntry:
         ),
         build=_build_gaussian_engine,
         path_keys=frozenset({"executable", "formchk", "workdir"}),
+        accepts_runner=True,
     )
 
 
@@ -212,6 +222,7 @@ def _gaussian_optimizer_entry() -> AdapterEntry:
         path_keys=frozenset({"workdir"}),
         requires_engine="gaussian",
         shared_keys=GAUSSIAN_SHARED_KEYS,
+        accepts_runner=True,
     )
 
 
@@ -252,6 +263,7 @@ def _orca_engine_entry() -> AdapterEntry:
         ),
         build=_build_orca_engine,
         path_keys=frozenset({"executable", "workdir"}),
+        accepts_runner=True,
     )
 
 
@@ -272,6 +284,54 @@ def _orca_optimizer_entry() -> AdapterEntry:
         path_keys=frozenset({"workdir"}),
         requires_engine="orca",
         shared_keys=ORCA_SHARED_KEYS,
+        accepts_runner=True,
+    )
+
+
+def _build_htcondor(options: Mapping[str, Any]) -> Any:
+    # The runner finds the scheduler commands when it is built, at the start
+    # of the run; loading a file needs no scheduler.
+    from pyvtst.programs.htcondor import HTCondorRunner  # noqa: PLC0415
+
+    return HTCondorRunner(**options)
+
+
+def _build_slurm(options: Mapping[str, Any]) -> Any:
+    from pyvtst.programs.slurm import SlurmRunner  # noqa: PLC0415
+
+    return SlurmRunner(**options)
+
+
+# Options that every scheduler runner accepts.
+SCHEDULER_FIELDS = (
+    Field("setup", "list", default=()),
+    Field("extra", "list", default=()),
+    Field("memory_mb", "int", default=None),
+    Field("queue_timeout", "float", default=None),
+    Field("poll_interval", "float", default=30.0),
+)
+
+
+def _htcondor_entry() -> AdapterEntry:
+    return AdapterEntry(
+        fields=(
+            *SCHEDULER_FIELDS,
+            Field("requirements", "str", default=None),
+            Field("transfer_files", "bool", default=True),
+        ),
+        build=_build_htcondor,
+    )
+
+
+def _slurm_entry() -> AdapterEntry:
+    return AdapterEntry(
+        fields=(
+            *SCHEDULER_FIELDS,
+            Field("partition", "str", default=None),
+            Field("account", "str", default=None),
+            Field("qos", "str", default=None),
+        ),
+        build=_build_slurm,
     )
 
 
@@ -286,6 +346,11 @@ DEFAULT_REGISTRY = Registry(
         "geometric": _geometric_entry(),
         "orca": _orca_optimizer_entry(),
     },
+    schedulers={
+        "htcondor": _htcondor_entry(),
+        "slurm": _slurm_entry(),
+    },
 )
 """The built-in adapters: engines ``"gaussian"``, ``"orca"`` and ``"pyscf"``,
-optimizers ``"gaussian"``, ``"geometric"`` and ``"orca"``."""
+optimizers ``"gaussian"``, ``"geometric"`` and ``"orca"``, and schedulers
+``"htcondor"`` and ``"slurm"``."""

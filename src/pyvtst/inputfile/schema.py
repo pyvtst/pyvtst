@@ -191,6 +191,7 @@ class InputSpec:
             file with ``[ts]``.
         jobs: The largest number of engine and optimizer calls in progress at
             one time.
+        scheduler: The selected batch scheduler, or ``None`` for local runs.
     """
 
     path: Path
@@ -208,6 +209,7 @@ class InputSpec:
     high_level: AdapterSpec | None = None
     channels: tuple[ChannelSpec, ...] | None = None
     jobs: int = 1
+    scheduler: AdapterSpec | None = None
 
     @property
     def needs_path(self) -> bool:
@@ -239,6 +241,7 @@ TOP_FIELDS = (
     Field("engine", "table", required=True),
     Field("high_level", "table"),
     Field("optimizer", "table"),
+    Field("scheduler", "table"),
     Field("mep", "table"),
     Field("rates", "any", required=True),
 )
@@ -565,6 +568,19 @@ def _input(
         and engine is not None
     ):
         optimizer = _paired_optimizer(ctx, optimizer, engine, paired)
+    scheduler = None
+    if top.get("scheduler") is not None:
+        scheduler = _adapter(ctx, top["scheduler"], "scheduler", registry.schedulers)
+    if (
+        scheduler is not None
+        and engine is not None
+        and not _runs_programs(registry, engine, top.get("optimizer"), high_level)
+    ):
+        ctx.error(
+            "scheduler.type",
+            "the scheduler needs an adapter that runs an external program "
+            "(a Gaussian or ORCA [engine], [optimizer] or [high_level])",
+        )
     mep = None
     if top.get("mep") is not None:
         mep_ts = ts
@@ -599,6 +615,7 @@ def _input(
         or rates is None
         or (top.get("optimizer") is not None and optimizer is None)
         or (top.get("high_level") is not None and high_level is None)
+        or (top.get("scheduler") is not None and scheduler is None)
         or (top.get("mep") is not None and mep is None)
     ):
         return None
@@ -622,7 +639,24 @@ def _input(
         if channels is None
         else tuple(c for c in channels if c is not None),
         jobs=jobs,
+        scheduler=scheduler,
     )
+
+
+def _runs_programs(
+    registry: Registry,
+    engine: AdapterSpec | None,
+    optimizer: object,
+    high_level: AdapterSpec | None,
+) -> bool:
+    """Whether a selected adapter runs an external program."""
+    entries = [
+        registry.engines.get(engine.type) if engine else None,
+        registry.engines.get(high_level.type) if high_level else None,
+    ]
+    if isinstance(optimizer, dict) and isinstance(optimizer.get("type"), str):
+        entries.append(registry.optimizers.get(optimizer["type"].lower()))
+    return any(entry is not None and entry.accepts_runner for entry in entries)
 
 
 def _channels(ctx: _Context, value: object) -> list[ChannelSpec | None] | None:

@@ -24,6 +24,9 @@ T = TypeVar("T")
 # KeyboardInterrupt reach it.
 POLL_SECONDS = 0.5
 
+# Seconds that an interrupted group waits for its tasks to cancel their jobs.
+CANCEL_SECONDS = 15.0
+
 
 class Limiter:
     """At most ``jobs`` calls hold a slot at one time.
@@ -190,6 +193,10 @@ def _parallel(
         if limiter is not None:
             limiter.interrupt()
         pool.shutdown(wait=False, cancel_futures=True)
+        # Let the tasks in progress cancel their jobs before the interrupt
+        # goes on. A second Ctrl-C stops this wait.
+        with contextlib.suppress(KeyboardInterrupt):
+            wait(futures, timeout=CANCEL_SECONDS)
         raise
     pool.shutdown()
     return _collected(futures)

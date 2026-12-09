@@ -8,15 +8,21 @@ only the standard library.
 
 from __future__ import annotations
 
+import functools
 import subprocess  # nosec B404
 import threading
 import time
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, ParamSpec, Protocol, TypeVar, runtime_checkable
 
+from pyvtst.ports.errors import ConvergenceError, EngineError
 from pyvtst.programs import process
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 __all__ = [
     "Command",
@@ -28,6 +34,8 @@ __all__ = [
     "cancel_all",
     "check_runner",
     "checks_executables",
+    "note_job",
+    "rejects_failed_jobs",
     "use_runner",
 ]
 
@@ -72,13 +80,26 @@ class Command:
 
 @dataclass(frozen=True)
 class Job:
-    """The commands of one job and the directory where they run."""
+    """The commands of one job and the directory where they run.
+
+    Attributes:
+        directory: The new job directory. It holds the input files.
+        name: A readable name, for example ``freq-H3``.
+        commands: The program calls, in order.
+        resources: What the job asks of the machine.
+        verbose: Pass the program output through (local runs only).
+        inputs: The names of the input files in ``directory``.
+        scratch: Name patterns of large scratch files that a scheduler job
+            removes before it ends.
+    """
 
     directory: Path
     name: str
     commands: tuple[Command, ...]
     resources: Resources = field(default_factory=Resources)
     verbose: bool = False
+    inputs: tuple[str, ...] = ()
+    scratch: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -92,13 +113,17 @@ class JobOutcome:
         outputs: The captured output of each command that ran. It is ``""``
             for a command whose output went to a file or to the terminal.
         timed_out: ``True`` if the job was stopped because of the wall time.
-        reason: The reason that the scheduler gave for a failure, or ``None``.
+        reason: Why a scheduler job failed, as a full sentence with the job
+            identifier, or ``None``.
+        directory: The directory that holds the outputs, when it is not the
+            job directory (a job of an earlier run that the runner found).
     """
 
     statuses: tuple[int | None, ...]
     outputs: tuple[str, ...]
     timed_out: bool = False
     reason: str | None = None
+    directory: Path | None = None
 
 
 @runtime_checkable
@@ -147,6 +172,39 @@ def check_runner(runner: object) -> Runner:
             f"runner: must be a runner such as LocalRunner(), got {runner!r}"
         )
     return runner
+
+
+# The last job of each thread, so that a rejected result can mark its record.
+_LAST_JOB = threading.local()
+
+
+def note_job(runner: Runner, directory: Path) -> None:
+    """Remember the job that this thread ran last."""
+    _LAST_JOB.job = (runner, directory)
+
+
+def rejects_failed_jobs(func: Callable[P, R]) -> Callable[P, R]:
+    """Mark the job of a failed call, so that a later run does not reuse it.
+
+    A program engine or optimizer method that raises :class:`EngineError` or
+    :class:`ConvergenceError` after its job ends rejects the job's outputs. A
+    scheduler runner then submits the job again in a later run.
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        _LAST_JOB.job = None
+        try:
+            return func(*args, **kwargs)
+        except (EngineError, ConvergenceError):
+            job = getattr(_LAST_JOB, "job", None)
+            if job is not None:
+                reject = getattr(job[0], "reject", None)
+                if reject is not None:
+                    reject(job[1])
+            raise
+
+    return wrapper
 
 
 _LIVE: weakref.WeakSet[Runner] = weakref.WeakSet()

@@ -13,7 +13,12 @@ from pyvtst.core.molecule import Molecule
 from pyvtst.ports.engine import Derivatives, Engine, EngineResult, check_derivatives
 from pyvtst.ports.errors import EngineError
 from pyvtst.programs import gaussian
-from pyvtst.programs.runners import Runner, checks_executables, use_runner
+from pyvtst.programs.runners import (
+    Runner,
+    checks_executables,
+    rejects_failed_jobs,
+    use_runner,
+)
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -115,6 +120,7 @@ class GaussianEngine(Engine):
     def level(self) -> LevelOfTheory:
         return self._level
 
+    @rejects_failed_jobs
     def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
         job, title = _JOBS[check_derivatives(derivatives)]
         fchk, context = self._run(mol, job, title)

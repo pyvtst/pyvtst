@@ -271,6 +271,37 @@ default SCF guess, so results never depend on earlier calls.
 and `hessian`. The other options are not part of it, so they do not change
 cache keys. PyVTST is tested with ORCA 6.0.1.
 
+## Runners
+
+Each Gaussian or ORCA job goes through a runner. The default runner,
+`LocalRunner`, runs the job as a local process, as described above. To send
+the jobs to a batch scheduler, give `runner=HTCondorRunner(...)` or
+`runner=SlurmRunner(...)` from `pyvtst.programs` to the engine and to the
+optimizer:
+
+```python
+# Needs an HTCondor pool; not run in the tests.
+from pyvtst.engines import GaussianEngine
+from pyvtst.programs import HTCondorRunner
+
+engine = GaussianEngine(
+    "B3LYP",
+    "def2SVP",
+    nprocs=8,
+    memory="16GB",
+    workdir="jobs",
+    runner=HTCondorRunner(setup=["module load gaussian/16"]),
+)
+```
+
+The runner is not part of `engine.level`, so a result that one runner
+computed is a cache hit for every other runner. A scheduler runner needs
+`workdir`, and it does not look for the executables on this computer. See
+[Clusters and batch schedulers](clusters.md).
+
+One Gaussian job holds both `g16` and `formchk`. `formchk` runs only when
+Gaussian wrote the checkpoint.
+
 ## Other programs
 
 `Reaction` accepts any engine that implements the `Engine` protocol in

@@ -11,7 +11,12 @@ from pyvtst.ports.engine import Engine
 from pyvtst.ports.errors import ConvergenceError, EngineError
 from pyvtst.ports.optimizer import OptimizationResult
 from pyvtst.programs import orca
-from pyvtst.programs.runners import Runner, checks_executables, use_runner
+from pyvtst.programs.runners import (
+    Runner,
+    checks_executables,
+    rejects_failed_jobs,
+    use_runner,
+)
 
 CONVERGENCE = orca.CONVERGENCE
 
@@ -93,9 +98,11 @@ class OrcaOptimizer:
         """
         return "orca" + render_options((("convergence", self.convergence),))
 
+    @rejects_failed_jobs
     def minimize(self, mol: Molecule, engine: Engine) -> OptimizationResult:
         return self._run(mol, engine, saddle=False)
 
+    @rejects_failed_jobs
     def saddle(self, mol: Molecule, engine: Engine) -> OptimizationResult:
         return self._run(mol, engine, saddle=True)
 

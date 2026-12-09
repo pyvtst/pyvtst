@@ -31,6 +31,18 @@ energies. The engine is identified by its class name; pass
 `CachedEngine(engine, store, engine_id=...)` to keep a cache across a class
 rename.
 
+## Threads
+
+With `jobs` above 1, several threads use one store and one `CachedEngine`.
+Both are safe for this. When two threads ask for the same result at the same
+time, the wrapped engine runs once and the second thread waits for it. A
+failed call is not shared: the waiting thread then calls the engine itself.
+
+With a scheduler runner, only the driver process writes the store. The jobs
+on the compute nodes write only their job directories. A
+`JobsPendingError` stores nothing, so a later run stores the result when the
+job has finished.
+
 ## Restarts
 
 Every optimized geometry and every path point goes to the store as soon as it
