@@ -33,6 +33,8 @@ def parse_submit(text: str) -> dict[str, str]:
 
 def condor_submit(args: list[str]) -> int:
     scheduler.record_call("condor_submit", args)
+    if scheduler.rejected():
+        return 1
     path = Path(args[-1])
     description = parse_submit(path.read_text(encoding="utf-8"))
     directory = Path(description.get("initialdir", str(path.parent.absolute())))

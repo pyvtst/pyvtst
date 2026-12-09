@@ -23,6 +23,7 @@ import shutil
 import subprocess  # nosec B404
 import threading
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -107,7 +108,7 @@ def optional_text(value: object, name: str) -> str | None:
     return value
 
 
-class SchedulerRunner:
+class SchedulerRunner(ABC):
     """The base of :class:`HTCondorRunner` and :class:`SlurmRunner`.
 
     Subclasses give the scheduler name, the commands and the four scheduler
@@ -160,22 +161,22 @@ class SchedulerRunner:
 
     # --- The steps of each scheduler -----------------------------------------
 
+    @abstractmethod
     def _write_submission(self, job: Job, script: str) -> None:
         """Write the job script and the files that the scheduler needs."""
-        raise NotImplementedError
 
+    @abstractmethod
     def _submit(self, job: Job) -> str:
         """Submit ``job`` and return its identifier."""
-        raise NotImplementedError
 
+    @abstractmethod
     def _query(self, identifiers: Sequence[str]) -> dict[str, State]:
         """The state of each job; a job that the scheduler does not know is
         left out."""
-        raise NotImplementedError
 
+    @abstractmethod
     def _remove(self, identifiers: Sequence[str]) -> None:
         """Remove the jobs from the scheduler."""
-        raise NotImplementedError
 
     def _prologue(self, job: Job) -> list[str]:
         """Lines of the job script before the commands (directives)."""
@@ -332,22 +333,22 @@ class SchedulerRunner:
                 return self._indexes[root]
         index: dict[str, list[Path]] = {}
         open_ids: list[str] = []
-        if root.is_dir():
-            for directory in sorted(root.iterdir()):
-                record = read_record(directory)
-                if record is None or record.get("scheduler") != self.name:
-                    continue
-                fingerprint = record.get("fingerprint")
-                if not isinstance(fingerprint, str):
-                    continue
-                index.setdefault(fingerprint, []).append(directory)
-                identifier = record.get("identifier")
-                if (
-                    isinstance(identifier, str)
-                    and record.get("state") == "submitted"
-                    and read_status(directory) is None
-                ):
-                    open_ids.append(identifier)
+        # The new job directory is in root, so root exists.
+        for directory in sorted(root.iterdir()):
+            record = read_record(directory)
+            if record is None or record.get("scheduler") != self.name:
+                continue
+            fingerprint = record.get("fingerprint")
+            if not isinstance(fingerprint, str):
+                continue
+            index.setdefault(fingerprint, []).append(directory)
+            identifier = record.get("identifier")
+            if (
+                isinstance(identifier, str)
+                and record.get("state") == "submitted"
+                and read_status(directory) is None
+            ):
+                open_ids.append(identifier)
         # One query for all the jobs of earlier runs that may still run.
         states = self._safe_query(open_ids) if open_ids else {}
         with self._lock:

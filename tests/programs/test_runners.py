@@ -164,14 +164,14 @@ class ReasonRunner:
 def test_gaussian_reports_the_scheduler_reason(tmp_path):
     settings = gaussian.RunSettings("g16", "formchk", runner=ReasonRunner())
     result = gaussian.run_job(settings, "deck", "sp")
-    assert result.failure == "Gaussian job failed: held: memory limit"
+    assert result.failure == "held: memory limit"
     assert result.fchk is None
 
 
 def test_orca_reports_the_scheduler_reason(tmp_path):
     settings = orca.RunSettings("orca", runner=ReasonRunner())
     result = orca.run_job(settings, "deck", "sp")
-    assert result.failure == "ORCA job failed: held: memory limit"
+    assert result.failure == "held: memory limit"
 
 
 def test_gaussian_memory_that_cannot_be_converted_runs_locally(tmp_path):

@@ -36,6 +36,8 @@ def directives(text: str) -> dict[str, str]:
 
 def sbatch(args: list[str]) -> int:
     scheduler.record_call("sbatch", args)
+    if scheduler.rejected():
+        return 1
     script = Path(args[-1])
     options = directives(script.read_text(encoding="utf-8"))
     directory = Path(options.get("chdir", str(script.parent.absolute())))

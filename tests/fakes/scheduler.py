@@ -3,7 +3,8 @@
 The fakes keep the queue as one JSON file for each job in a state directory,
 named by ``$FAKE_SCHEDULER_STATE``. A submission starts a worker process that
 runs ``job.sh`` with ``sh``, unless ``$FAKE_SCHEDULER_MODE`` is ``idle``: then
-each job stays in the queue until a test changes it. Every command call is
+each job stays in the queue until a test changes it. With ``reject``, every
+submission fails. Every command call is
 recorded in ``calls.jsonl``.
 
 The fakes need ``sh`` and ``fcntl``, so they work on Linux and macOS only.
@@ -92,6 +93,14 @@ def all_jobs() -> list[Job]:
         return []
     jobs = [load(p.stem) for p in folder.glob("*.json")]
     return sorted((j for j in jobs if j is not None), key=lambda j: int(j["id"]))
+
+
+def rejected() -> bool:
+    """Whether the submission commands must fail (mode ``reject``)."""
+    if os.environ.get(MODE_VARIABLE) == "reject":
+        print("ERROR: the queue does not accept jobs", file=sys.stderr)
+        return True
+    return False
 
 
 def new_job(fields: Job) -> Job:
