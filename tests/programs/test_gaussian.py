@@ -481,3 +481,15 @@ def test_fchk_results_up_to_the_energy():
         None,
         None,
     )
+
+
+def test_no_formchk_without_a_checkpoint(tmp_path):
+    formchk = "open('formchk-ran', 'w').close()\n"
+    settings = RunSettings(
+        script(tmp_path, "g16", "open('job.log', 'w').write('no end\\n')\n"),
+        script(tmp_path, "formchk", formchk),
+        workdir=tmp_path / "jobs",
+    )
+    result = run_job(settings, deck(H2, FORCE_JOB, keywords=""), "force")
+    assert result.fchk is None
+    assert not list((tmp_path / "jobs").glob("*/formchk-ran"))

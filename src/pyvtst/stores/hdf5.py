@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from collections.abc import Iterator, Mapping
@@ -102,6 +103,7 @@ class HDF5Store:
         self.mode = mode
         self.lock_timeout = float(lock_timeout)
         self.backup = bool(backup)
+        self._lock = threading.RLock()
 
         if os.path.exists(self.path):
             with self._open("r") as f:
@@ -120,7 +122,7 @@ class HDF5Store:
 
     def get(self, key: str) -> Record | None:
         path = _data_path(validate_key(key))
-        with self._open("r") as f:
+        with self._lock, self._open("r") as f:
             self._check(f)
             data = f.get(path)
             return None if data is None else _read(data)
@@ -130,7 +132,7 @@ class HDF5Store:
         fields = validate_record(record)
         if self.mode == "r":
             raise PermissionError(f"{self.path}: store is open read-only")
-        with self._open("a") as f:
+        with self._lock, self._open("a") as f:
             if self._check(f):
                 _init(f)
             self._backup_once(f)
@@ -152,7 +154,7 @@ class HDF5Store:
 
     def __contains__(self, key: object) -> bool:
         path = _data_path(validate_key(key))
-        with self._open("r") as f:
+        with self._lock, self._open("r") as f:
             self._check(f)
             return path in f
 
@@ -166,7 +168,7 @@ class HDF5Store:
                 if key.startswith(prefix):
                     found.append(key)
 
-        with self._open("r") as f:
+        with self._lock, self._open("r") as f:
             self._check(f)
             records = f.get(_RECORDS)
             if records is not None:

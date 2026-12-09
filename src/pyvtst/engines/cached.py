@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TypeVar, cast
 
 import numpy as np
@@ -21,6 +23,17 @@ from pyvtst.ports.store import Record, Store, Value
 
 FloatArray = npt.NDArray[np.float64]
 T = TypeVar("T", bound=Value)
+
+_RANK = {"energy": 0, "gradient": 1, "hessian": 2}
+
+
+@dataclass
+class _Flight:
+    """A call of the wrapped engine that is running now."""
+
+    derivatives: Derivatives
+    done: threading.Event = field(default_factory=threading.Event)
+    result: EngineResult | None = None
 
 
 class CachedEngine:
@@ -52,6 +65,12 @@ class CachedEngine:
     With :class:`pyvtst.Reaction`, pass ``Reaction(store=...)`` instead; it
     wraps the engine itself. ``CachedEngine`` is for scripts that call engines
     or optimizers directly.
+
+    Calls from several threads are safe. A thread that asks for a result that
+    another thread is computing now waits for that call, and the wrapped
+    engine does not run a second time. If the running call fails, the waiting
+    thread calls the wrapped engine itself. Requests for different molecules
+    do not wait for each other.
     """
 
     def __init__(
@@ -61,12 +80,60 @@ class CachedEngine:
         self._store = store
         cls = type(engine)
         self.engine_id = engine_id or f"{cls.__module__}.{cls.__qualname__}"
+        self._lock = threading.Lock()
+        self._flights: dict[str, list[_Flight]] = {}
 
     @property
     def level(self) -> LevelOfTheory:
         return self._engine.level
 
     def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
+        derivatives = check_derivatives(derivatives)
+        stored = self.lookup(mol, derivatives)
+        if stored is not None:
+            return stored
+        key = self._key("energy", mol)
+        while True:
+            with self._lock:
+                flights = self._flights.setdefault(key, [])
+                running = next(
+                    (f for f in flights if _RANK[f.derivatives] >= _RANK[derivatives]),
+                    None,
+                )
+                if running is None:
+                    mine = _Flight(derivatives)
+                    flights.append(mine)
+            if running is not None:
+                running.done.wait()
+                if running.result is not None:
+                    return _trimmed(running.result, derivatives)
+                continue
+            return self._lead(key, mine, mol, derivatives)
+
+    def _lead(
+        self, key: str, flight: _Flight, mol: Molecule, derivatives: Derivatives
+    ) -> EngineResult:
+        """Run the wrapped engine for ``flight``, then tell the waiting threads."""
+        try:
+            # Another thread may have stored the result since the first look.
+            result = self.lookup(mol, derivatives)
+            if result is None:
+                result = self._computed(mol, derivatives)
+            flight.result = result
+            return result
+        finally:
+            with self._lock:
+                flights = self._flights[key]
+                flights.remove(flight)
+                if not flights:
+                    del self._flights[key]
+            flight.done.set()
+
+    def lookup(self, mol: Molecule, derivatives: Derivatives) -> EngineResult | None:
+        """The stored result for ``derivatives``, or ``None`` on a miss.
+
+        This makes no engine call.
+        """
         derivatives = check_derivatives(derivatives)
         energy = self._stored("energy", mol, _energy)
         gradient = (
@@ -84,7 +151,7 @@ class CachedEngine:
             )
         )
         if not hit:
-            return self._computed(mol, derivatives)
+            return None
         return EngineResult(cast(float, energy), gradient, full)
 
     def energy(self, mol: Molecule) -> float:
@@ -179,6 +246,15 @@ class CachedEngine:
             return check(record.get(kind), mol)
         except (TypeError, ValueError):
             return None
+
+
+def _trimmed(result: EngineResult, derivatives: Derivatives) -> EngineResult:
+    """``result`` cut down to the parts that ``derivatives`` asks for."""
+    return EngineResult(
+        result.energy,
+        result.gradient if derivatives != "energy" else None,
+        result.hessian if derivatives == "hessian" else None,
+    )
 
 
 def _energy(value: object, mol: Molecule) -> float:

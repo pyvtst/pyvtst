@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+import pyvtst.inputfile.build as build
 from pyvtst import ArrheniusFit, Molecule, RateResult, Reaction
 from pyvtst.inputfile import load, run
 from pyvtst.inputfile.build import execute
@@ -262,3 +263,32 @@ def test_zmatrix_transition_state_gives_the_rates_of_its_coordinates(write, regi
     (from_z,) = run(write(zmatrix_text, "z.toml"), registry=registry)
     (from_xyz,) = run(write(xyz_text, "x.toml"), registry=registry)
     np.testing.assert_array_equal(from_z.k, from_xyz.k)
+
+
+@pytest.fixture
+def seen_jobs(monkeypatch):
+    """The ``jobs`` value of each Reaction that a run builds."""
+    seen = []
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("jobs"))
+        return Reaction(*args, **kwargs)
+
+    monkeypatch.setattr(build, "Reaction", spy)
+    return seen
+
+
+def test_jobs_from_the_file(write, registry, seen_jobs):
+    run(write("jobs = 2\n" + H3_INPUT), registry=registry)
+    assert seen_jobs == [2]
+
+
+def test_jobs_from_the_call(write, registry, seen_jobs):
+    run(write("jobs = 2\n" + H3_INPUT), registry=registry, jobs=8)
+    assert seen_jobs == [8]
+
+
+@pytest.mark.parametrize("bad", [0, True, 1.5])
+def test_invalid_jobs_from_the_call(write, registry, bad):
+    with pytest.raises(ValueError, match="jobs"):
+        run(write(H3_INPUT), registry=registry, jobs=bad)

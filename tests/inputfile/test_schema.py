@@ -770,3 +770,26 @@ def test_documented_high_level_table_loads(write):
     spec = load(write(head + high_level + "\n[optimizer]" + tail))
     assert spec.high_level is not None
     assert spec.high_level.kwargs["method"] == "CCSD(T)"
+
+
+# Jobs
+
+
+def test_jobs_default_is_one(write):
+    assert load(write(PYSCF_INPUT)).jobs == 1
+
+
+def test_jobs_value(write):
+    assert load(write("jobs = 4\n" + PYSCF_INPUT)).jobs == 4
+
+
+@pytest.mark.parametrize("value", ["0", "-2"])
+def test_jobs_must_be_at_least_one(write, value):
+    errors = load_errors(write, f"jobs = {value}\n" + PYSCF_INPUT)
+    only_error(errors, "jobs: must be at least 1")
+
+
+@pytest.mark.parametrize("value", ['"2"', "true", "1.5"])
+def test_jobs_must_be_an_integer(write, value):
+    errors = load_errors(write, f"jobs = {value}\n" + PYSCF_INPUT)
+    only_error(errors, "jobs")

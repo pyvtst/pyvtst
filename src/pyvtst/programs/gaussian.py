@@ -27,7 +27,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import subprocess  # nosec B404
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -43,6 +42,14 @@ from pyvtst.programs import process
 from pyvtst.programs.process import find_executable as find_executable
 from pyvtst.programs.process import job_name as job_name
 from pyvtst.programs.process import label as label
+from pyvtst.programs.runners import (
+    Command,
+    Job,
+    JobOutcome,
+    LocalRunner,
+    Resources,
+    Runner,
+)
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -87,12 +94,73 @@ FCHK_NAME = "job.fchk"
 def find_programs(
     executable: str | os.PathLike[str] | None,
     formchk: str | os.PathLike[str] | None,
+    *,
+    check: bool = True,
 ) -> tuple[str, str]:
-    """Locate Gaussian and formchk; see :func:`find_executable`."""
+    """Locate Gaussian and formchk; see :func:`find_executable`.
+
+    With ``check=False`` (a scheduler runner) nothing is checked on this
+    computer: a given path is used as it is, and without one the job calls
+    ``g16`` and ``formchk`` by name.
+    """
     return (
-        find_executable("g16", "PYVTST_G16", "executable", executable),
-        find_executable("formchk", "PYVTST_FORMCHK", "formchk", formchk),
+        find_executable("g16", "PYVTST_G16", "executable", executable, check=check),
+        find_executable("formchk", "PYVTST_FORMCHK", "formchk", formchk, check=check),
     )
+
+
+_MEMORY = re.compile(r"(\d+(?:\.\d*)?|\.\d+)([KMGT][BW])?", re.IGNORECASE)
+_MEMORY_BYTES = {"B": 1, "W": 8}
+_MEMORY_PREFIX = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
+
+def memory_mb(memory: str) -> int:
+    """The Gaussian ``%Mem`` size in MB, rounded up to a whole MB.
+
+    Gaussian units are ``KB``, ``MB``, ``GB`` and ``TB`` in bytes, and ``KW``,
+    ``MW``, ``GW`` and ``TW`` in 8-byte words, in any case. A plain number is
+    a number of words. 1 KB is 1024 bytes, so ``4GB`` is 4096 MB and ``1MW`` is
+    8 MB.
+
+    Raises:
+        ValueError: ``memory`` has no size that can be converted.
+    """
+    match = _MEMORY.fullmatch(memory.strip())
+    if match is None:
+        raise ValueError(f"memory: cannot convert {memory!r} to MB")
+    unit = (match.group(2) or "").upper()
+    prefix, kind = unit[:1], unit[1:] or "W"
+    size = float(match.group(1)) * _MEMORY_PREFIX[prefix] * _MEMORY_BYTES[kind]
+    return max(1, math.ceil(size / 1024**2))
+
+
+def check_memory(runner: Runner | None, memory: str) -> None:
+    """Check that a scheduler can get a memory request from ``memory``.
+
+    A runner with its own ``memory_mb`` does not need the conversion.
+
+    Raises:
+        ValueError: The runner is a scheduler runner without ``memory_mb`` and
+            ``memory`` cannot be converted.
+    """
+    if runner is None or not runner.needs_workdir:
+        return
+    if getattr(runner, "memory_mb", None) is not None:
+        return
+    try:
+        memory_mb(memory)
+    except ValueError as exc:
+        raise ValueError(
+            f"{exc}; use a size such as '4GB', or set memory_mb on the runner"
+        ) from None
+
+
+def _program_memory(memory: str) -> int | None:
+    """The memory in MB, or ``None`` when it cannot be converted."""
+    try:
+        return memory_mb(memory)
+    except ValueError:
+        return None
 
 
 def check_run_settings(nprocs: object, memory: object, timeout: object) -> None:
@@ -401,6 +469,7 @@ class RunSettings:
     workdir: str | os.PathLike[str] | None = None
     timeout: float | None = None
     verbose: bool = False
+    runner: Runner | None = None
 
 
 @dataclass(frozen=True)
@@ -444,37 +513,56 @@ def run_job(
     afterwards; with it, a new subdirectory ``<number>-<name>`` keeps the
     input, the log and the formatted checkpoint (the binary checkpoint is
     removed once converted). Numbers count up from ``0001`` in run order.
-    ``formchk`` runs after a normal termination, or after any failure but a
-    timeout when ``formchk_on_failure`` is set. A run that takes longer than
-    ``settings.timeout`` is stopped and reported as a failure.
+    One job holds both programs, so a scheduler job keeps the checkpoint on its
+    compute node. ``formchk`` runs when the checkpoint exists. The result uses
+    the formatted checkpoint after a normal termination, or after any failure
+    but a timeout when ``formchk_on_failure`` is set. A run that takes longer
+    than ``settings.timeout`` is stopped and reported as a failure.
     """
+    runner = settings.runner or LocalRunner()
     with process.job_directory(
         settings.workdir, name, prefix="pyvtst-gaussian-"
     ) as jobdir:
         (jobdir / INPUT_NAME).write_text(deck, encoding="utf-8")
         if settings.verbose:
             print(f"pyvtst: running Gaussian ({name}) in {jobdir}", file=sys.stderr)
-        try:
-            status, output = _execute([settings.g16, INPUT_NAME], jobdir, settings)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            status, output, timed_out = None, "", True
+        job = Job(
+            jobdir,
+            name,
+            (
+                Command((settings.g16, INPUT_NAME)),
+                Command((settings.formchk, CHK_NAME, FCHK_NAME), requires=CHK_NAME),
+            ),
+            Resources(
+                cpus=settings.nprocs,
+                memory_mb=_program_memory(settings.memory),
+                wall_time=settings.timeout,
+                parallel="threads",
+            ),
+            settings.verbose,
+        )
+        outcome = runner.run(job)
+        statuses, outputs = outcome.statuses, outcome.outputs
+        status = statuses[0] if statuses else None
+        output = outputs[0] if outputs else ""
         log_path = jobdir / LOG_NAME
         log = (
             log_path.read_text(encoding="utf-8", errors="replace")
             if log_path.is_file()
             else ""
         )
-        if timed_out:
+        if outcome.timed_out:
             failure: str | None = (
                 f"Gaussian did not finish within {settings.timeout:g} s and was stopped"
             )
+        elif outcome.reason is not None:
+            failure = f"Gaussian job failed: {outcome.reason}"
         else:
             failure = _failure(status, log)
         fchk: Fchk | None = None
         fchk_failure: str | None = "Gaussian failed"
-        if failure is None or (formchk_on_failure and not timed_out):
-            fchk, fchk_failure = _formchk(settings, jobdir)
+        if failure is None or (formchk_on_failure and not outcome.timed_out):
+            fchk, fchk_failure = _read_fchk(settings, jobdir, outcome)
         return JobResult(log, output, failure, fchk, fchk_failure)
 
 
@@ -492,27 +580,21 @@ def _failure(status: int | None, log: str) -> str | None:
     return None
 
 
-def _formchk(settings: RunSettings, jobdir: Path) -> tuple[Fchk | None, str | None]:
+def _read_fchk(
+    settings: RunSettings, jobdir: Path, outcome: JobOutcome
+) -> tuple[Fchk | None, str | None]:
     chk = jobdir / CHK_NAME
-    if not chk.is_file():
+    if len(outcome.statuses) < 2:
         return None, f"Gaussian wrote no {CHK_NAME}"
-    status, output = _execute([settings.formchk, CHK_NAME, FCHK_NAME], jobdir, settings)
+    status = outcome.statuses[1]
     fchk_path = jobdir / FCHK_NAME
     if status != 0 or not fchk_path.is_file():
-        detail = output.strip().splitlines()[-1:] if output.strip() else []
+        text = outcome.outputs[1].strip()
+        detail = text.splitlines()[-1:] if text else []
         return None, "formchk failed" + (f": {detail[0]}" if detail else "")
     if settings.workdir is not None:
-        chk.unlink()
+        chk.unlink(missing_ok=True)
     try:
         return parse_fchk(fchk_path.read_text(encoding="utf-8", errors="replace")), None
     except ValueError as exc:
         return None, f"cannot read {FCHK_NAME}: {exc}"
-
-
-def _execute(
-    args: list[str], cwd: Path, settings: RunSettings
-) -> tuple[int | None, str]:
-    """Run ``args`` in ``cwd``; see :func:`pyvtst.programs.process.execute`."""
-    return process.execute(
-        args, cwd, timeout=settings.timeout, verbose=settings.verbose
-    )

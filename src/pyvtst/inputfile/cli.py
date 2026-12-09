@@ -29,6 +29,19 @@ CALCULATION_ERRORS: tuple[type[BaseException], ...] = (
 )
 
 
+def _jobs(text: str) -> int:
+    """The value of ``--jobs``: an integer of at least 1."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(
+            f"must be an integer of at least 1, got {text!r}"
+        )
+    return value
+
+
 def main(argv: Sequence[str] | None = None, registry: Registry | None = None) -> int:
     """Run ``pyvtst INPUT [-o OUTPUT]`` and return the exit code.
 
@@ -49,6 +62,13 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
     parser.add_argument(
         "-o", "--output", metavar="PATH", help="write the report to PATH"
     )
+    parser.add_argument(
+        "--jobs",
+        metavar="N",
+        type=_jobs,
+        help="run at most N engine and optimizer calls at the same time "
+        "(replaces the jobs value of the file)",
+    )
     parser.add_argument("--version", action="version", version=f"pyvtst {__version__}")
     args = parser.parse_args(argv)
     reg = DEFAULT_REGISTRY if registry is None else registry
@@ -61,7 +81,7 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
         return EXIT_INPUT
 
     output = Path(args.output) if args.output else Path(args.input).with_suffix(".out")
-    log = execute(spec, reg)
+    log = execute(spec, reg, jobs=args.jobs)
     for warning in log.warnings:
         print(f"pyvtst: warning: {warning}", file=sys.stderr)
     write_report(log, output)

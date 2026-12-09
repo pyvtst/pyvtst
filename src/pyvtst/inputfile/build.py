@@ -66,8 +66,10 @@ class RunLog:
     exception: BaseException | None = None
 
 
-def execute(spec: InputSpec, registry: Registry) -> RunLog:
+def execute(spec: InputSpec, registry: Registry, *, jobs: int | None = None) -> RunLog:
     """Run every step of ``spec``, recording results, warnings and any error.
+
+    ``jobs`` replaces the input's ``jobs`` value when it is not ``None``.
 
     Exceptions (and Ctrl-C) are recorded in :attr:`RunLog.exception` rather
     than raised, so the caller can report what finished before them.
@@ -76,14 +78,14 @@ def execute(spec: InputSpec, registry: Registry) -> RunLog:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            _steps(spec, registry, log)
+            _steps(spec, registry, log, spec.jobs if jobs is None else jobs)
         except (Exception, KeyboardInterrupt) as exc:
             log.exception = exc
     log.warnings = [str(w.message) for w in caught]
     return log
 
 
-def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
+def _steps(spec: InputSpec, registry: Registry, log: RunLog, jobs: int) -> None:
     engine = registry.engines[spec.engine.type].build(spec.engine.kwargs)
     optimizer = None
     if spec.optimizer is not None:
@@ -95,7 +97,7 @@ def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
             spec.high_level.kwargs
         )
     if spec.channels is not None:
-        _channel_steps(spec, engine, optimizer, high_level, log)
+        _channel_steps(spec, engine, optimizer, high_level, log, jobs)
         return
     assert spec.ts is not None  # the loader gives [ts] or [channels]
     rxn = Reaction(
@@ -107,6 +109,7 @@ def _steps(spec: InputSpec, registry: Registry, log: RunLog) -> None:
         store=spec.store,
         freq_scale=spec.freq_scale,
         high_level=high_level,
+        jobs=jobs,
     )
     log.points = rxn.optimize()
     if spec.needs_path:
@@ -132,11 +135,12 @@ def _channel_steps(
     optimizer: Optimizer | None,
     high_level: Engine | None,
     log: RunLog,
+    jobs: int,
 ) -> None:
     """Run a file with channels: one Reaction per channel on one store."""
     assert spec.channels is not None
     store = open_store(spec.store)
-    system = MultiChannelReaction()
+    system = MultiChannelReaction(jobs=jobs)
     for channel in spec.channels:
         system.add_channel(
             channel.name,
@@ -149,6 +153,7 @@ def _channel_steps(
                 store=store,
                 freq_scale=spec.freq_scale,
                 high_level=high_level,
+                jobs=jobs,
             ),
         )
     for channel in spec.channels:

@@ -554,8 +554,11 @@ def mep_reaction(
     masses=(None, None, None),
     freq_scale=1.0,
     isomers=(1, 1, 1),
+    **kwargs,
 ):
-    """H2 + H on LEPS with exact stationary points; masses and isomers per role."""
+    """H2 + H on LEPS with exact stationary points; masses and isomers per role.
+
+    Other keyword arguments go to :class:`Reaction`."""
     h2_masses, h_masses, ts_masses = masses
     h2_isomers, h_isomers, ts_isomers = isomers
     h2 = Molecule(
@@ -581,6 +584,7 @@ def mep_reaction(
         optimizer=exact_optimizer(),
         store=store,
         freq_scale=freq_scale,
+        **kwargs,
     )
 
 

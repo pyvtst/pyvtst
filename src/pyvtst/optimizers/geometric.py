@@ -30,6 +30,7 @@ import logging.config
 import os
 import sys
 import tempfile
+import threading
 import warnings
 from collections.abc import Generator, Mapping
 from pathlib import Path
@@ -59,6 +60,10 @@ CONVERGENCE_SETS = frozenset(
     }
 )
 COORDINATE_SYSTEMS = frozenset({"cart", "prim", "dlc", "hdlc", "tric", "tric-p"})
+
+
+# geomeTRIC changes process-wide logging, so one run at a time.
+_RUN_LOCK = threading.RLock()
 
 
 def _import_geometric() -> Any:
@@ -91,8 +96,10 @@ class GeometricOptimizer:
         verbose: Print geomeTRIC's progress output to stderr and its log file.
 
     The caller's logging handlers are never touched. While a run is in progress
-    ``logging.config.fileConfig`` is replaced process-wide, so do not run
-    optimizers from several threads at once.
+    ``logging.config.fileConfig`` is replaced process-wide, so one optimization
+    runs at a time in a process, for all optimizers. A call from a second
+    thread waits for the run to end. The engine calls of a run take place in
+    the thread that holds the lock.
     """
 
     def __init__(
@@ -140,6 +147,7 @@ class GeometricOptimizer:
             else warnings.catch_warnings(action="ignore")
         )
         with (
+            _RUN_LOCK,
             quiet,
             _workdir(self.workdir) as workdir,
             _geometric_logging(geometric, self.verbose),

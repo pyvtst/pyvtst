@@ -31,7 +31,6 @@ import contextlib
 import math
 import os
 import re
-import subprocess  # nosec B404
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -46,6 +45,7 @@ from pyvtst.core.units import ANGSTROM_TO_BOHR
 from pyvtst.programs import process
 from pyvtst.programs.process import job_name as job_name
 from pyvtst.programs.process import label as label
+from pyvtst.programs.runners import Command, Job, LocalRunner, Resources, Runner
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -89,13 +89,32 @@ NO_ANALYTIC_HESSIAN = "please use NumFreq"
 # --- Executable lookup -------------------------------------------------------
 
 
-def find_orca(executable: str | os.PathLike[str] | None) -> str:
+def find_orca(executable: str | os.PathLike[str] | None, *, check: bool = True) -> str:
     """Locate ORCA: ``executable``, else ``$PYVTST_ORCA``, else ``orca`` on PATH.
 
     See :func:`pyvtst.programs.process.find_executable`. Symbolic links are
     resolved, because ORCA finds its helper programs next to the path it is
     called with.
+
+    With ``check=False`` (a scheduler runner) ORCA runs on another computer
+    and is not checked here. A parallel ORCA run must start from the full path
+    of its executable, so the path must be absolute and must come from
+    ``executable`` or ``$PYVTST_ORCA``.
+
+    Raises:
+        ValueError: ``check`` is ``False`` and there is no absolute path.
     """
+    if not check:
+        path = process.find_executable(
+            "", "PYVTST_ORCA", "executable", executable, check=False
+        )
+        if not path or not Path(path).is_absolute():
+            raise ValueError(
+                "executable: a scheduler job needs the absolute path of ORCA on "
+                "the compute nodes; pass executable= or set PYVTST_ORCA "
+                f"(got {path!r})"
+            )
+        return path
     return process.find_executable(
         "orca", "PYVTST_ORCA", "executable", executable, resolve_links=True
     )
@@ -707,6 +726,7 @@ class RunSettings:
     workdir: str | os.PathLike[str] | None = None
     timeout: float | None = None
     verbose: bool = False
+    runner: Runner | None = None
 
 
 @dataclass(frozen=True)
@@ -750,18 +770,22 @@ def run_job(settings: RunSettings, deck: str, name: str) -> JobResult:
                 f"pyvtst: running ORCA ({name}) in {jobdir}; log: {jobdir / LOG_NAME}",
                 file=sys.stderr,
             )
-        try:
-            status, message = process.execute(
-                [settings.orca, INPUT_NAME],
-                jobdir,
-                timeout=settings.timeout,
-                verbose=False,
-                stdout_path=jobdir / LOG_NAME,
-                stderr_path=jobdir / ERR_NAME,
-            )
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            status, message, timed_out = None, "", True
+        job = Job(
+            jobdir,
+            name,
+            (Command((settings.orca, INPUT_NAME), stdout=LOG_NAME, stderr=ERR_NAME),),
+            Resources(
+                cpus=settings.nprocs,
+                memory_mb=settings.maxcore * settings.nprocs,
+                wall_time=settings.timeout,
+                parallel="mpi",
+            ),
+            False,
+        )
+        outcome = (settings.runner or LocalRunner()).run(job)
+        timed_out = outcome.timed_out
+        status = outcome.statuses[0] if outcome.statuses else None
+        message = outcome.outputs[0] if outcome.outputs else ""
         log = _read(jobdir / LOG_NAME)
         err = _read(jobdir / ERR_NAME) or message
         files = {n: _read(jobdir / n) for n in RESULT_NAMES if (jobdir / n).is_file()}
@@ -771,6 +795,8 @@ def run_job(settings: RunSettings, deck: str, name: str) -> JobResult:
             failure: str | None = (
                 f"ORCA did not finish within {settings.timeout:g} s and was stopped"
             )
+        elif outcome.reason is not None:
+            failure = f"ORCA job failed: {outcome.reason}"
         else:
             failure = _failure(status, log, err)
         return JobResult(log, err, failure, files)

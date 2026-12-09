@@ -2,6 +2,8 @@ import dataclasses
 import json
 import subprocess
 import sys
+import threading
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -13,7 +15,8 @@ from pyvtst.core.keys import KEY_COORD_RESOLUTION
 from pyvtst.engines import CachedEngine
 from pyvtst.ports import Engine, EngineResult, LevelOfTheory
 from pyvtst.stores import MemoryStore
-from tests.fakes.counting import CallCounter
+from tests.fakes.counting import CallCounter, SlowCounter
+from tests.fakes.leps import LEPSEngine
 
 ROOT = Path(__file__).resolve().parents[2]
 K = 0.5  # hartree/bohr²
@@ -470,3 +473,74 @@ def test_zero_engine_calls_in_a_new_process(tmp_path):
     assert first["calls"] == {"sp": 3, "force": 3, "freq": 3}
     assert second["calls"] == {}
     assert second["results"] == first["results"]
+
+
+# --- calls from several threads ----------------------------------------------
+
+
+def run_threads(targets):
+    results = [None] * len(targets)
+    errors = [None] * len(targets)
+
+    def guarded(i):
+        try:
+            results[i] = targets[i]()
+        except BaseException as exc:
+            errors[i] = exc
+
+    threads = [threading.Thread(target=guarded, args=(i,)) for i in range(len(targets))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results, errors
+
+
+def test_one_engine_call_for_the_same_request(h3_ts_guess):
+    slow = SlowCounter(LEPSEngine())
+    cached = CachedEngine(slow, MemoryStore())
+    results, errors = run_threads([lambda: cached.hessian(h3_ts_guess)] * 4)
+    assert errors == [None] * 4
+    assert slow.calls["hessian"] == 1
+    assert sum(slow.calls.values()) == 1
+    for result in results[1:]:
+        np.testing.assert_array_equal(result, results[0])
+
+
+def test_lower_request_waits_for_a_higher_running_call(h3_ts_guess):
+    slow = SlowCounter(LEPSEngine())
+    cached = CachedEngine(slow, MemoryStore())
+    _, errors = run_threads(
+        [
+            lambda: cached.hessian(h3_ts_guess),
+            lambda: (time.sleep(0.05), cached.energy(h3_ts_guess))[1],
+        ]
+    )
+    assert errors == [None, None]
+    assert sum(slow.calls.values()) == 1
+
+
+def test_different_molecules_run_at_the_same_time(h3_ts_guess, h2_stretched):
+    # Both calls must be inside the engine at once, or the barrier times out.
+    slow = SlowCounter(LEPSEngine(), meet=threading.Barrier(2))
+    cached = CachedEngine(slow, MemoryStore())
+    _, errors = run_threads(
+        [
+            lambda: cached.energy(h3_ts_guess),
+            lambda: cached.energy(h2_stretched),
+        ]
+    )
+    assert errors == [None, None]
+    assert slow.calls["energy"] == 2
+
+
+def test_failed_call_is_not_shared(h3_ts_guess):
+    slow = SlowCounter(LEPSEngine(), fail_first=1)
+    cached = CachedEngine(slow, MemoryStore())
+    results, errors = run_threads([lambda: cached.energy(h3_ts_guess)] * 3)
+    failed = [e for e in errors if e is not None]
+    assert len(failed) == 1
+    assert isinstance(failed[0], RuntimeError)
+    assert [r for r in results if r is not None] == [results[errors.index(None)]] * 2
+    # The failed call and one call by a waiting thread; the third thread hits.
+    assert slow.calls["energy"] == 2

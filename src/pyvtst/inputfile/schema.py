@@ -189,6 +189,8 @@ class InputSpec:
         rates: The rate jobs, in file order.
         channels: The ``[channels]`` tables in file order, or ``None`` for a
             file with ``[ts]``.
+        jobs: The largest number of engine and optimizer calls in progress at
+            one time.
     """
 
     path: Path
@@ -205,6 +207,7 @@ class InputSpec:
     rates: tuple[RateJob, ...]
     high_level: AdapterSpec | None = None
     channels: tuple[ChannelSpec, ...] | None = None
+    jobs: int = 1
 
     @property
     def needs_path(self) -> bool:
@@ -228,6 +231,7 @@ TOP_FIELDS = (
     Field("title", "str"),
     Field("store", "str"),
     Field("freq_scale", "float", default=1.0),
+    Field("jobs", "int", default=1),
     Field("reactants", "any", required=True),
     Field("ts", "table"),
     Field("channels", "table"),
@@ -504,6 +508,12 @@ def _input(
             freq_scale = check_freq_scale(top["freq_scale"])
         except ValueError as exc:
             ctx.keyed_error("", exc, {"freq_scale": "freq_scale"})
+    jobs = 1
+    if isinstance(top.get("jobs"), int) and not isinstance(top["jobs"], bool):
+        if top["jobs"] < 1:
+            ctx.error("jobs", f"must be at least 1, got {top['jobs']}")
+        else:
+            jobs = top["jobs"]
     store = None if top.get("store") is None else ctx.resolve(top["store"])
 
     reactants = None
@@ -611,6 +621,7 @@ def _input(
         channels=None
         if channels is None
         else tuple(c for c in channels if c is not None),
+        jobs=jobs,
     )
 
 

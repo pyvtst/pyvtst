@@ -10,6 +10,7 @@ from pyvtst.core.molecule import Molecule
 from pyvtst.ports.engine import Derivatives, Engine, EngineResult, check_derivatives
 from pyvtst.ports.errors import EngineError
 from pyvtst.programs import orca
+from pyvtst.programs.runners import Runner, checks_executables, use_runner
 
 
 class OrcaEngine(Engine):
@@ -48,6 +49,8 @@ class OrcaEngine(Engine):
         timeout: Seconds after which a job is stopped and an
             :class:`~pyvtst.ports.EngineError` raised. ``None`` waits forever.
         verbose: Say where each job runs and where its log is.
+        runner: How to run each job: a :class:`~pyvtst.programs.LocalRunner`
+            (the default) or a scheduler runner. It does not change a result.
 
     Only ``method``, ``basis``, ``keywords``, ``blocks``, ``reference`` and
     ``hessian`` are part of :attr:`level`.
@@ -79,6 +82,7 @@ class OrcaEngine(Engine):
         workdir: str | os.PathLike[str] | None = None,
         timeout: float | None = None,
         verbose: bool = False,
+        runner: Runner | None = None,
     ) -> None:
         if basis is not None and (not isinstance(basis, str) or not basis.strip()):
             raise ValueError(
@@ -104,13 +108,15 @@ class OrcaEngine(Engine):
                 ("blocks", orca.normalize_blocks(blocks)),
             ),
         )
+        run = use_runner(runner, workdir)
         self._settings = orca.RunSettings(
-            orca=orca.find_orca(executable),
+            orca=orca.find_orca(executable, check=checks_executables(run)),
             nprocs=int(nprocs),
             maxcore=int(maxcore),
             workdir=workdir,
             timeout=None if timeout is None else float(timeout),
             verbose=verbose,
+            runner=run,
         )
 
     @property

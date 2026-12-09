@@ -13,6 +13,7 @@ from pyvtst.core.molecule import Molecule
 from pyvtst.ports.engine import Derivatives, Engine, EngineResult, check_derivatives
 from pyvtst.ports.errors import EngineError
 from pyvtst.programs import gaussian
+from pyvtst.programs.runners import Runner, checks_executables, use_runner
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -50,6 +51,8 @@ class GaussianEngine(Engine):
             :class:`~pyvtst.ports.EngineError` raised. ``None`` waits forever.
         verbose: Pass Gaussian's own output through and say where each job
             runs.
+        runner: How to run each job: a :class:`~pyvtst.programs.LocalRunner`
+            (the default) or a scheduler runner. It does not change a result.
 
     Only ``method``, ``basis``, ``keywords`` and ``reference`` are part of
     :attr:`level`. Gaussian runs with the caller's environment, so
@@ -78,6 +81,7 @@ class GaussianEngine(Engine):
         workdir: str | os.PathLike[str] | None = None,
         timeout: float | None = None,
         verbose: bool = False,
+        runner: Runner | None = None,
     ) -> None:
         if reference not in gaussian.REFERENCES:
             raise ValueError(f"reference: unknown reference {reference!r}")
@@ -91,7 +95,11 @@ class GaussianEngine(Engine):
                 ("keywords", gaussian.normalize_keywords(keywords)),
             ),
         )
-        g16, formchk_path = gaussian.find_programs(executable, formchk)
+        run = use_runner(runner, workdir)
+        gaussian.check_memory(run, memory)
+        g16, formchk_path = gaussian.find_programs(
+            executable, formchk, check=checks_executables(run)
+        )
         self._settings = gaussian.RunSettings(
             g16=g16,
             formchk=formchk_path,
@@ -100,6 +108,7 @@ class GaussianEngine(Engine):
             workdir=workdir,
             timeout=None if timeout is None else float(timeout),
             verbose=verbose,
+            runner=run,
         )
 
     @property

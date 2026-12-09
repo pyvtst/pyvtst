@@ -8,7 +8,8 @@ from datetime import datetime
 import pytest
 
 import pyvtst
-from pyvtst import RateResult
+import pyvtst.inputfile.build as build
+from pyvtst import RateResult, Reaction
 from pyvtst.inputfile import load, run
 from pyvtst.inputfile.build import RunLog
 from pyvtst.inputfile.cli import main
@@ -272,3 +273,25 @@ def test_dual_level_job_without_a_path_has_no_ispe_table(write, tmp_path):
     assert result.dual_level.correction is None
     assert "ISPE" not in report
     assert "high-level ZPE-corrected barrier dE0:" in report
+
+
+def test_jobs_from_the_command_line(write, registry, monkeypatch):
+    seen = []
+
+    def make(*args, **kwargs):
+        seen.append(kwargs.get("jobs"))
+        return Reaction(*args, **kwargs)
+
+    monkeypatch.setattr(build, "Reaction", make)
+    path = write("jobs = 1\n" + H3_INPUT)
+    assert main([str(path), "--jobs", "4"], registry=registry) == 0
+    assert seen == [4]
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "two"])
+def test_invalid_jobs_option(write, registry, capsys, bad):
+    path = write(H3_INPUT)
+    with pytest.raises(SystemExit) as caught:
+        main([str(path), "--jobs", bad], registry=registry)
+    assert caught.value.code == 2
+    assert "--jobs" in capsys.readouterr().err

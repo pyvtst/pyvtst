@@ -3,6 +3,7 @@ when an engine is built."""
 
 from __future__ import annotations
 
+import threading
 from collections import Counter
 from typing import Any, Literal
 
@@ -20,6 +21,10 @@ Reference = Literal["auto", "restricted", "unrestricted"]
 HessianMode = Literal["auto", "analytic", "fd"]
 
 # Coupled-cluster methods: energies only, through a single point.
+# PySCF uses OpenMP threads and global settings, so one calculation runs at a
+# time in a process, for all engines. A thread that calls while one runs waits.
+_RUN_LOCK = threading.RLock()
+
 COUPLED_CLUSTER = {"ccsd": False, "ccsd(t)": True}  # name -> with triples
 
 
@@ -154,7 +159,10 @@ class PySCFEngine(Engine):
         return self._level
 
     def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
-        derivatives = check_derivatives(derivatives)
+        with _RUN_LOCK:
+            return self._compute(mol, check_derivatives(derivatives))
+
+    def _compute(self, mol: Molecule, derivatives: Derivatives) -> EngineResult:
         if self._kind == "cc" and derivatives != "energy":
             raise ValueError(
                 f"{self._level.key()}: method {self._level.method!r} gives "
