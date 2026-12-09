@@ -244,3 +244,16 @@ def test_single_flight_failure_is_not_shared():
     assert len(errors) == 1
     assert results == [7, 7]
     assert len(calls) == 2
+
+
+def test_keyboard_interrupt_without_a_limiter(monkeypatch):
+    cancelled = []
+    monkeypatch.setattr(parallel, "cancel_all", lambda: cancelled.append(1))
+
+    def interrupted(futures):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(parallel, "_wait", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_group([lambda: time.sleep(0.1)] * 2, jobs=2)
+    assert cancelled == [1]

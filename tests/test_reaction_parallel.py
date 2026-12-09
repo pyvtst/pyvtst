@@ -197,3 +197,9 @@ def test_store_of_one_jobs_value_serves_the_other(first, second):
     engine.calls.clear()
     mep_reaction(engine, store=store, jobs=second).compute_mep(hessian_every=2, **EULER)
     assert sum(engine.calls.values()) == 0
+
+
+def test_limited_engine_keeps_the_level():
+    rxn = mep_reaction(LEPSEngine(), jobs=2)
+    assert rxn._run_engine is not rxn.engine
+    assert rxn._run_engine.level == rxn.engine.level

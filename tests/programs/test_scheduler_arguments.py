@@ -7,7 +7,7 @@ import pytest
 
 from pyvtst.engines import GaussianEngine, OrcaEngine
 from pyvtst.optimizers import GaussianOptimizer, OrcaOptimizer
-from pyvtst.programs import gaussian
+from pyvtst.programs import gaussian, orca
 from pyvtst.programs.runners import JobOutcome, LocalRunner
 
 
@@ -166,3 +166,17 @@ def test_runner_memory_replaces_the_conversion(tmp_path):
 
 def test_local_runner_keeps_any_memory(fake_gaussian):
     GaussianEngine("HF", "STO-3G", runner=LocalRunner(), memory="lots")
+
+
+@pytest.mark.parametrize(
+    ("path", "absolute"),
+    [
+        ("/opt/orca/orca", True),
+        ("C:\\orca\\orca.exe", True),
+        ("bin/orca", False),
+        ("orca", False),
+        ("", False),
+    ],
+)
+def test_absolute_path_on_any_computer(path, absolute):
+    assert orca._absolute_anywhere(path) is absolute

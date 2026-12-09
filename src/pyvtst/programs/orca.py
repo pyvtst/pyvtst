@@ -34,7 +34,7 @@ import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import numpy as np
 import numpy.typing as npt
@@ -108,7 +108,7 @@ def find_orca(executable: str | os.PathLike[str] | None, *, check: bool = True) 
         path = process.find_executable(
             "", "PYVTST_ORCA", "executable", executable, check=False
         )
-        if not path or not Path(path).is_absolute():
+        if not _absolute_anywhere(path):
             raise ValueError(
                 "executable: a scheduler job needs the absolute path of ORCA on "
                 "the compute nodes; pass executable= or set PYVTST_ORCA "
@@ -117,6 +117,17 @@ def find_orca(executable: str | os.PathLike[str] | None, *, check: bool = True) 
         return path
     return process.find_executable(
         "orca", "PYVTST_ORCA", "executable", executable, resolve_links=True
+    )
+
+
+def _absolute_anywhere(path: str) -> bool:
+    """Whether ``path`` is absolute on a POSIX or a Windows computer.
+
+    The path names a file on the compute nodes, not on this computer, so a
+    POSIX path such as ``/opt/orca/orca`` is absolute also on Windows.
+    """
+    return bool(path) and (
+        PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()
     )
 
 

@@ -4,9 +4,11 @@ from functools import partial
 
 import pytest
 
+from pyvtst.programs import gaussian, orca
 from pyvtst.programs.runners import (
     Command,
     Job,
+    JobOutcome,
     LocalRunner,
     Resources,
     Runner,
@@ -136,3 +138,58 @@ def test_runner_protocol_and_check():
     assert LocalRunner().needs_workdir is False
     assert LocalRunner().checks_executables is True
     assert repr(LocalRunner()) == "LocalRunner()"
+
+
+def test_wall_time_used_up_before_a_command(tmp_path):
+    mark = program(tmp_path, "mark", "open('ran.txt', 'w').write('x')")
+    outcome = LocalRunner().run(job(tmp_path, Command((mark,)), wall_time=1e-9))
+    assert outcome.timed_out
+    assert outcome.statuses == ()
+    assert not (tmp_path / "ran.txt").exists()
+
+
+class ReasonRunner:
+    """A runner whose jobs fail with a scheduler reason."""
+
+    needs_workdir = False
+    checks_executables = True
+
+    def run(self, job):
+        return JobOutcome((), (), reason="held: memory limit")
+
+    def cancel(self):
+        pass
+
+
+def test_gaussian_reports_the_scheduler_reason(tmp_path):
+    settings = gaussian.RunSettings("g16", "formchk", runner=ReasonRunner())
+    result = gaussian.run_job(settings, "deck", "sp")
+    assert result.failure == "Gaussian job failed: held: memory limit"
+    assert result.fchk is None
+
+
+def test_orca_reports_the_scheduler_reason(tmp_path):
+    settings = orca.RunSettings("orca", runner=ReasonRunner())
+    result = orca.run_job(settings, "deck", "sp")
+    assert result.failure == "ORCA job failed: held: memory limit"
+
+
+def test_gaussian_memory_that_cannot_be_converted_runs_locally(tmp_path):
+    seen = []
+
+    class Recorder(ReasonRunner):
+        def run(self, job):
+            seen.append(job.resources.memory_mb)
+            return super().run(job)
+
+    gaussian.run_job(
+        gaussian.RunSettings("g16", "formchk", memory="lots", runner=Recorder()),
+        "deck",
+        "sp",
+    )
+    gaussian.run_job(
+        gaussian.RunSettings("g16", "formchk", memory="2GB", runner=Recorder()),
+        "deck",
+        "sp",
+    )
+    assert seen == [None, 2048]

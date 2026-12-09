@@ -545,3 +545,35 @@ def test_failed_call_is_not_shared(h3_ts_guess):
     assert [r for r in results if r is not None] == [results[errors.index(None)]] * 2
     # The failed call and one call by a waiting thread; the third thread hits.
     assert slow.calls["energy"] == 2
+
+
+def test_higher_request_does_not_wait_for_a_lower_running_call(h3_ts_guess):
+    slow = SlowCounter(LEPSEngine())
+    cached = CachedEngine(slow, MemoryStore())
+
+    def later_hessian():
+        time.sleep(0.05)
+        return cached.hessian(h3_ts_guess)
+
+    _, errors = run_threads([lambda: cached.energy(h3_ts_guess), later_hessian])
+    assert errors == [None, None]
+    # An energy run cannot give a Hessian, so both run.
+    assert slow.calls == Counter({"energy": 1, "hessian": 1})
+
+
+def test_leader_uses_a_result_stored_in_the_meantime(h3_ts_guess):
+    counter = CallCounter(LEPSEngine())
+    cached = CachedEngine(counter, MemoryStore())
+    stored = cached.energy(h3_ts_guess)
+    counter.calls.clear()
+    lookups = []
+    real_lookup = cached.lookup
+
+    def first_misses(mol, derivatives):
+        lookups.append(derivatives)
+        return None if len(lookups) == 1 else real_lookup(mol, derivatives)
+
+    cached.lookup = first_misses  # type: ignore[method-assign]
+    assert cached.energy(h3_ts_guess) == stored
+    assert sum(counter.calls.values()) == 0
+    assert len(lookups) == 2
