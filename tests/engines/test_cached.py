@@ -6,6 +6,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -479,8 +480,8 @@ def test_zero_engine_calls_in_a_new_process(tmp_path):
 
 
 def run_threads(targets):
-    results = [None] * len(targets)
-    errors = [None] * len(targets)
+    results: list[Any] = [None] * len(targets)
+    errors: list[BaseException | None] = [None] * len(targets)
 
     def guarded(i):
         try:
@@ -510,12 +511,12 @@ def test_one_engine_call_for_the_same_request(h3_ts_guess):
 def test_lower_request_waits_for_a_higher_running_call(h3_ts_guess):
     slow = SlowCounter(LEPSEngine())
     cached = CachedEngine(slow, MemoryStore())
-    _, errors = run_threads(
-        [
-            lambda: cached.hessian(h3_ts_guess),
-            lambda: (time.sleep(0.05), cached.energy(h3_ts_guess))[1],
-        ]
-    )
+
+    def later_energy():
+        time.sleep(0.05)
+        return cached.energy(h3_ts_guess)
+
+    _, errors = run_threads([lambda: cached.hessian(h3_ts_guess), later_energy])
     assert errors == [None, None]
     assert sum(slow.calls.values()) == 1
 

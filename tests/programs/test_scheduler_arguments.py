@@ -1,5 +1,8 @@
 """Engine and optimizer arguments that depend on the kind of runner."""
 
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
 from pyvtst.engines import GaussianEngine, OrcaEngine
@@ -32,15 +35,15 @@ def no_programs(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
 
 
-GAUSSIAN = {
+GAUSSIAN: dict[str, Callable[..., Any]] = {
     "engine": lambda **kw: GaussianEngine("HF", "STO-3G", **kw),
     "optimizer": lambda **kw: GaussianOptimizer(**kw),
 }
-ORCA = {
+ORCA: dict[str, Callable[..., Any]] = {
     "engine": lambda **kw: OrcaEngine("HF", "STO-3G", **kw),
     "optimizer": lambda **kw: OrcaOptimizer(**kw),
 }
-ALL = {
+ALL: dict[str, Callable[..., Any]] = {
     "gaussian-engine": GAUSSIAN["engine"],
     "gaussian-optimizer": GAUSSIAN["optimizer"],
     "orca-engine": ORCA["engine"],

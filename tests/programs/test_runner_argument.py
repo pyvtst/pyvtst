@@ -1,6 +1,8 @@
 """The ``runner`` argument of the program engines and optimizers."""
 
 import threading
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -10,7 +12,7 @@ from pyvtst.optimizers import GaussianOptimizer, OrcaOptimizer
 from pyvtst.programs import LocalRunner, Runner
 from pyvtst.programs import runners as runners_module
 
-BUILDERS = {
+BUILDERS: dict[str, Callable[..., Any]] = {
     "gaussian-engine": lambda **kw: GaussianEngine("HF", "STO-3G", **kw),
     "orca-engine": lambda **kw: OrcaEngine("HF", "STO-3G", **kw),
     "gaussian-optimizer": lambda **kw: GaussianOptimizer(**kw),

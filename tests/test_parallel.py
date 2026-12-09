@@ -1,5 +1,6 @@
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,11 @@ class Gauge:
 
 
 def test_results_are_in_task_order():
-    tasks = [lambda i=i: (time.sleep(0.05 * (3 - i)), i)[1] for i in range(4)]
+    def task(i):
+        time.sleep(0.05 * (3 - i))
+        return i
+
+    tasks = [partial(task, i) for i in range(4)]
     assert run_group(tasks, jobs=4) == [0, 1, 2, 3]
 
 

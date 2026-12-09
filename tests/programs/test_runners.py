@@ -1,5 +1,6 @@
 import threading
 import time
+from functools import partial
 
 import pytest
 
@@ -88,7 +89,7 @@ def test_cancel_from_another_thread(tmp_path):
     )
     mark = program(tmp_path, "mark", "open('ran.txt', 'w').write('x')")
     runner = LocalRunner()
-    result = {}
+    result: dict[str, object] = {}
 
     def work():
         try:
@@ -117,11 +118,11 @@ def test_runner_is_usable_after_cancel(tmp_path):
     assert runner.run(job(tmp_path, Command((prog,)))).statuses == (0,)
 
 
-def test_cancel_all_reaches_every_runner(tmp_path):
+def test_cancel_all_reaches_every_runner(monkeypatch):
     runners = [LocalRunner(), LocalRunner()]
-    cancelled = []
+    cancelled: list[LocalRunner] = []
     for r in runners:
-        r.cancel = lambda r=r: cancelled.append(r)  # type: ignore[method-assign]
+        monkeypatch.setattr(r, "cancel", partial(cancelled.append, r))
     cancel_all()
     assert all(r in cancelled for r in runners)
 

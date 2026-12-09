@@ -1,6 +1,7 @@
 """Reaction with several jobs: same results, independent work at the same time."""
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -110,7 +111,7 @@ class PendingEngine(CallCounter):
 
     def compute(self, mol, *, derivatives):
         self.calls[derivatives] += 1
-        job = PendingJob("htcondor", f"{mol.n_atoms}-{self.calls.total()}", "dir")
+        job = PendingJob("htcondor", f"{mol.n_atoms}-{self.calls.total()}", Path("dir"))
         raise JobsPendingError([job])
 
 
@@ -127,7 +128,7 @@ def test_other_error_wins_over_pending():
     class Mixed(CallCounter):
         def compute(self, mol, *, derivatives):
             if mol.n_atoms == 1:
-                raise JobsPendingError([PendingJob("htcondor", "1", "dir")])
+                raise JobsPendingError([PendingJob("htcondor", "1", Path("dir"))])
             return EngineResult(float("nan"))
 
     rxn = mep_reaction(Mixed(LEPSEngine()), jobs=3)
