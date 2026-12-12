@@ -13,6 +13,7 @@ import re
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -23,12 +24,15 @@ from pyvtst.core.arrhenius import ArrheniusFit, MultiArrheniusFit, _fit
 from pyvtst.core.molecule import Molecule
 from pyvtst.core.stationary import StationaryPoint, species_label
 from pyvtst.engines.cached import CachedEngine
+from pyvtst.parallel import Limiter, run_group
 from pyvtst.reaction import (
     PATH_TUNNELING,
     VARIATIONAL,
     RateResult,
     Reaction,
     StationaryPoints,
+    _Shared,
+    check_jobs,
 )
 
 FloatArray = npt.NDArray[np.float64]
@@ -182,6 +186,15 @@ class MultiChannelReaction:
     products can differ. A shared store lets the channels reuse one
     optimization of the reactants.
 
+    Args:
+        jobs: The largest number of engine and optimizer calls that run at the
+            same time over all the channels during :meth:`rates`, an integer
+            of at least 1. With more than 1, the channels run in threads, and
+            a species that several channels share is computed once. During
+            that call the ``jobs`` of each channel's ``Reaction`` does not
+            apply. The engines and optimizers must be safe to call from
+            several threads. Results do not depend on ``jobs``.
+
     The sum of the channels is correct for parallel, irreversible channels
     from the same reactants at the high-pressure limit. It does not describe
     an adduct that dissociates back to the reactants, falloff or a
@@ -198,8 +211,9 @@ class MultiChannelReaction:
         print(total.table())
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, jobs: int = 1) -> None:
         self._channels: dict[str, Reaction] = {}
+        self._jobs = check_jobs(jobs)
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -290,12 +304,30 @@ class MultiChannelReaction:
                 rxn._check_rate_args(T, **options[name])
             except (ValueError, TypeError) as exc:
                 raise type(exc)(f"channel {name!r}: {exc}") from exc
-        results = {
-            name: rxn.rates(T, **options[name]) for name, rxn in self._channels.items()
-        }
+        results = self._run_channels(T, options)
         self._check_reactants()
         self._warn_duplicates()
         return MultiChannelResult._from_results(results)
+
+    def _run_channels(
+        self, T: npt.ArrayLike, options: dict[str, dict[str, Any]]
+    ) -> dict[str, RateResult]:
+        """Run every channel with one limiter and one table of species."""
+        limiter = Limiter(self._jobs) if self._jobs > 1 else None
+        shared = _Shared()
+        channels = list(self._channels.items())
+        for _, rxn in channels:
+            rxn._share(self._jobs, limiter, shared if limiter else _Shared())
+        try:
+            found = run_group(
+                [partial(rxn.rates, T, **options[name]) for name, rxn in channels],
+                jobs=self._jobs,
+                limiter=limiter,
+            )
+        finally:
+            for _, rxn in channels:
+                rxn._unshare()
+        return {name: result for (name, _), result in zip(channels, found, strict=True)}
 
     def _options(
         self,

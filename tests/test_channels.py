@@ -18,7 +18,7 @@ from pyvtst.core.stationary import StationaryPoint
 from pyvtst.engines import CachedEngine
 from pyvtst.ports import Derivatives, Engine, EngineResult
 from pyvtst.stores import MemoryStore
-from tests.fakes.counting import CallCounter
+from tests.fakes.counting import CallCounter, GaugeEngine
 from tests.fakes.leps import LEPSEngine
 from tests.hhd import M_H, ExactOptimizer, channel, diatomic, h_atom, hd, ts
 
@@ -475,3 +475,68 @@ def test_channel_fit_warning_points_at_the_caller():
     with pytest.warns(UserWarning, match="Arrhenius fit") as caught:
         total.fit_channels("arrhenius")
     assert any(w.filename == __file__ for w in caught)
+
+
+# Parallel channels
+
+
+def test_parallel_channels_give_the_same_results():
+    serial = quiet_rates(system(), T2, theory="cvt")
+    parallel = quiet_rates(system_with_jobs(4), T2, theory="cvt")
+    np.testing.assert_allclose(parallel.k, serial.k, rtol=1e-10)
+    for name in serial.channels:
+        np.testing.assert_allclose(
+            parallel.channels[name].k, serial.channels[name].k, rtol=1e-10
+        )
+
+
+def system_with_jobs(jobs, engine=None, store=None, optimizer=None):
+    engine = LEPSEngine() if engine is None else engine
+    store = MemoryStore() if store is None else store
+    out = MultiChannelReaction(jobs=jobs)
+    out.add_channel("h_end", channel("h", engine, store, optimizer=optimizer))
+    out.add_channel("d_end", channel("d", engine, store, optimizer=optimizer))
+    return out
+
+
+@pytest.mark.parametrize("bad", [0, -2, True, 1.5])
+def test_invalid_channel_jobs(bad):
+    with pytest.raises(ValueError, match="jobs"):
+        MultiChannelReaction(jobs=bad)
+
+
+@pytest.mark.filterwarnings("ignore:channels .* have the same transition state")
+def test_limit_over_all_channels():
+    engine = GaugeEngine(LEPSEngine())
+    out = MultiChannelReaction(jobs=2)
+    store = MemoryStore()
+    for end, name in (("h", "a"), ("d", "b"), ("h", "c")):
+        out.add_channel(name, channel(end, engine, store, jobs=8))
+    quiet_rates(out, T2, theory="tst")
+    assert 1 < engine.most <= 2
+
+
+def test_shared_reactant_is_computed_once():
+    class Counting(ExactOptimizer):
+        def __init__(self):
+            super().__init__()
+            self.minimized = []
+
+        def minimize(self, mol, engine):
+            self.minimized.append(mol.name)
+            return super().minimize(mol, engine)
+
+    optimizer = Counting()
+    quiet_rates(system_with_jobs(4, optimizer=optimizer), T2, theory="tst")
+    assert optimizer.minimized.count("HD") == 1
+
+
+def test_channel_jobs_do_not_apply_during_rates():
+    engine = GaugeEngine(LEPSEngine())
+    out = MultiChannelReaction()
+    store = MemoryStore()
+    out.add_channel("h_end", channel("h", engine, store, jobs=4))
+    out.add_channel("d_end", channel("d", engine, store, jobs=4))
+    quiet_rates(out, T2, theory="tst")
+    assert engine.most == 1
+    assert out["h_end"]._jobs == 4

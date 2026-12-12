@@ -11,6 +11,7 @@ from pyvtst.ports.engine import Engine
 from pyvtst.ports.errors import ConvergenceError, EngineError
 from pyvtst.ports.optimizer import OptimizationResult
 from pyvtst.programs import orca
+from pyvtst.programs.runners import Runner, checks_executables, use_runner
 
 CONVERGENCE = orca.CONVERGENCE
 
@@ -36,6 +37,8 @@ class OrcaOptimizer:
         timeout: Seconds after which a job is stopped and an
             :class:`~pyvtst.ports.EngineError` raised. ``None`` waits forever.
         verbose: Say where each job runs and where its log is.
+        runner: How to run each job: a :class:`~pyvtst.programs.LocalRunner`
+            (the default) or a scheduler runner. It does not change a result.
 
     The engine passed to :meth:`minimize` and :meth:`saddle` must be an
     :class:`~pyvtst.engines.OrcaEngine`, or a wrapper such as
@@ -57,6 +60,7 @@ class OrcaOptimizer:
         workdir: str | os.PathLike[str] | None = None,
         timeout: float | None = None,
         verbose: bool = False,
+        runner: Runner | None = None,
     ) -> None:
         name = convergence.lower() if isinstance(convergence, str) else convergence
         if name not in CONVERGENCE:
@@ -71,13 +75,15 @@ class OrcaOptimizer:
         orca.check_run_settings(nprocs, maxcore, timeout)
         self.convergence: str = name
         self.max_cycles = max_cycles
+        run = use_runner(runner, workdir)
         self._settings = orca.RunSettings(
-            orca=orca.find_orca(executable),
+            orca=orca.find_orca(executable, check=checks_executables(run)),
             nprocs=int(nprocs),
             maxcore=int(maxcore),
             workdir=workdir,
             timeout=None if timeout is None else float(timeout),
             verbose=verbose,
+            runner=run,
         )
 
     def key(self) -> str:

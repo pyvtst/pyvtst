@@ -11,6 +11,7 @@ from pyvtst.ports.engine import Engine
 from pyvtst.ports.errors import ConvergenceError, EngineError
 from pyvtst.ports.optimizer import OptimizationResult
 from pyvtst.programs import gaussian
+from pyvtst.programs.runners import Runner, checks_executables, use_runner
 
 CONVERGENCE = ("default", "tight", "verytight")
 
@@ -38,6 +39,8 @@ class GaussianOptimizer:
             :class:`~pyvtst.ports.EngineError` raised. ``None`` waits forever.
         verbose: Pass Gaussian's own output through and say where each job
             runs.
+        runner: How to run each job: a :class:`~pyvtst.programs.LocalRunner`
+            (the default) or a scheduler runner. It does not change a result.
 
     The engine passed to :meth:`minimize` and :meth:`saddle` must be a
     :class:`~pyvtst.engines.GaussianEngine`, or a wrapper such as
@@ -59,6 +62,7 @@ class GaussianOptimizer:
         workdir: str | os.PathLike[str] | None = None,
         timeout: float | None = None,
         verbose: bool = False,
+        runner: Runner | None = None,
     ) -> None:
         name = convergence.lower() if isinstance(convergence, str) else convergence
         if name not in CONVERGENCE:
@@ -73,7 +77,11 @@ class GaussianOptimizer:
         gaussian.check_run_settings(nprocs, memory, timeout)
         self.convergence: str = name
         self.max_cycles = max_cycles
-        g16, formchk_path = gaussian.find_programs(executable, formchk)
+        run = use_runner(runner, workdir)
+        gaussian.check_memory(run, memory)
+        g16, formchk_path = gaussian.find_programs(
+            executable, formchk, check=checks_executables(run)
+        )
         self._settings = gaussian.RunSettings(
             g16=g16,
             formchk=formchk_path,
@@ -82,6 +90,7 @@ class GaussianOptimizer:
             workdir=workdir,
             timeout=None if timeout is None else float(timeout),
             verbose=verbose,
+            runner=run,
         )
 
     def key(self) -> str:

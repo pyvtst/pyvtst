@@ -10,7 +10,7 @@ from pyvtst import __version__
 from pyvtst.ports import StoreFormatError, StoreLockedError
 from pyvtst.ports.store import Value
 from pyvtst.stores import HDF5Store
-from tests.stores.contract import StoreContract, assert_records_equal
+from tests.stores.contract import StoreContract, ThreadContract, assert_records_equal
 
 h5py = pytest.importorskip("h5py")
 
@@ -19,6 +19,12 @@ class TestHDF5Contract(StoreContract):
     @pytest.fixture
     def store(self, tmp_path):
         return HDF5Store(tmp_path / "store.h5")
+
+
+class TestHDF5Threads(ThreadContract):
+    @pytest.fixture
+    def store(self, tmp_path):
+        return HDF5Store(tmp_path / "store.h5", backup=False)
 
 
 @pytest.fixture

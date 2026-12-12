@@ -26,7 +26,7 @@ from pyvtst.inputfile.registry import (
 )
 from pyvtst.inputfile.report import write_report
 from pyvtst.inputfile.schema import InputError, InputSpec, load
-from pyvtst.reaction import RateResult
+from pyvtst.reaction import RateResult, check_jobs
 
 __all__ = [
     "DEFAULT_REGISTRY",
@@ -44,6 +44,8 @@ def run(
     path: str | os.PathLike[str],
     output: str | os.PathLike[str] | None = None,
     registry: Registry | None = None,
+    *,
+    jobs: int | None = None,
 ) -> tuple[RateResult | MultiChannelResult, ...]:
     """Load an input file, run every rate job and return the results in order.
 
@@ -57,16 +59,22 @@ def run(
             raised, with everything that finished.
         registry: The engines and optimizers ``type`` may select. ``None``
             means :data:`DEFAULT_REGISTRY`.
+        jobs: The largest number of engine and optimizer calls in progress at
+            one time, at least 1. It replaces the file's ``jobs`` value. ``None``
+            keeps the file's value.
 
     Warnings issued during the run are listed in the report and issued again
     to the caller as :class:`UserWarning`.
 
     Raises:
         InputError: The file could not be loaded; nothing was computed.
+        ValueError: ``jobs`` is not an integer of at least 1.
     """
+    if jobs is not None:
+        jobs = check_jobs(jobs)
     reg = DEFAULT_REGISTRY if registry is None else registry
     spec = load(path, reg)
-    log = execute(spec, reg)
+    log = execute(spec, reg, jobs=jobs)
     if output is not None:
         write_report(log, output)
     for message in log.warnings:

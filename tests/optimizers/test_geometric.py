@@ -3,6 +3,7 @@ import logging.config
 import os
 import subprocess
 import sys
+import threading
 
 import numpy as np
 import pytest
@@ -276,3 +277,26 @@ def test_h3_saddle_on_leps(leps_engine, h3_ts_guess):
         mass_weighted = leps_engine.hessian(ts) * np.outer(inv_sqrt_m, inv_sqrt_m)
         eigenvalues = scipy.linalg.eigh(mass_weighted, eigvals_only=True)
         assert np.count_nonzero(eigenvalues < -1e-6) == 1
+
+
+def test_two_threads_give_the_serial_results(leps_engine, h2_stretched):
+    molecules = [
+        h2_stretched,
+        h2_stretched.replace(coords=[[0.0, 0.0, 0.0], [2.3, 0.0, 0.0]]),
+    ]
+    serial = [GeometricOptimizer().minimize(m, leps_engine) for m in molecules]
+    found = {}
+
+    def work(i):
+        found[i] = GeometricOptimizer().minimize(molecules[i], leps_engine)
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for i, expected in enumerate(serial):
+        assert found[i].energy == pytest.approx(expected.energy, abs=1e-10)
+        np.testing.assert_allclose(
+            found[i].molecule.coords, expected.molecule.coords, atol=1e-10
+        )

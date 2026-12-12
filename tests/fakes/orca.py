@@ -31,7 +31,6 @@ Every evaluation prints ``FINAL SINGLE POINT ENERGY``, as ORCA does.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
@@ -42,7 +41,12 @@ from typing import Any
 
 from pyvtst.core.units import BOHR_TO_ANGSTROM
 from tests.fakes.gaussian import GRADIENT_TOLERANCE, MAX_STEP, _internal_projector
-from tests.fakes.program import python_program
+from tests.fakes.program import (
+    clear_calls,
+    python_program,
+    record_call,
+    recorded_calls,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -61,14 +65,11 @@ class FakeOrca:
     """The installed fake program and the record of its calls."""
 
     orca: Path
-    calls_file: Path
+    calls_dir: Path
 
     def decks(self) -> list[str]:
         """The input deck of every fake ``orca`` call, in order."""
-        if not self.calls_file.is_file():
-            return []
-        lines = self.calls_file.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line) for line in lines]
+        return [str(deck) for deck in recorded_calls(self.calls_dir)]
 
     def keyword_lines(self) -> list[str]:
         """The ``!`` line of every call."""
@@ -79,13 +80,13 @@ class FakeOrca:
         return len(self.decks())
 
     def reset(self) -> None:
-        self.calls_file.unlink(missing_ok=True)
+        clear_calls(self.calls_dir)
 
 
 def install(directory: Path) -> FakeOrca:
     """Write an executable fake ``orca`` program into ``directory``."""
     directory.mkdir(parents=True, exist_ok=True)
-    calls = directory / "calls.jsonl"
+    calls = directory / "calls"
     source = (
         "import sys\n"
         f"sys.path.insert(0, {str(ROOT)!r})\n"
@@ -227,8 +228,7 @@ def _xyz(symbols: list[str], coords: Any, energy: float) -> str:
 def orca_main(argv: list[str], calls: str) -> int:
     deck_path = Path(argv[0])
     deck = deck_path.read_text(encoding="utf-8")
-    with open(calls, "a", encoding="utf-8") as f:
-        f.write(json.dumps(deck) + "\n")
+    record_call(calls, deck)
     mode = os.environ.get("FAKE_ORCA_MODE", "")
     out = sys.stdout
     if mode == "not_orca":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator, Mapping
 
 import numpy as np
@@ -17,23 +18,32 @@ class MemoryStore:
 
     def __init__(self) -> None:
         self._records: dict[str, Record] = {}
+        self._lock = threading.RLock()
 
     def get(self, key: str) -> Record | None:
-        record = self._records.get(validate_key(key))
-        return None if record is None else _copy(record)
+        validate_key(key)
+        with self._lock:
+            record = self._records.get(key)
+            return None if record is None else _copy(record)
 
     def put(self, key: str, record: Mapping[str, Value]) -> None:
         validate_key(key)
-        self._records[key] = validate_record(record)
+        checked = validate_record(record)
+        with self._lock:
+            self._records[key] = checked
 
     def __contains__(self, key: object) -> bool:
-        return validate_key(key) in self._records
+        validate_key(key)
+        with self._lock:
+            return key in self._records
 
     def keys(self, prefix: str = "") -> Iterator[str]:
-        return iter(sorted(k for k in self._records if k.startswith(prefix)))
+        with self._lock:
+            return iter(sorted(k for k in self._records if k.startswith(prefix)))
 
     def __repr__(self) -> str:
-        return f"MemoryStore(<{len(self._records)} records>)"
+        with self._lock:
+            return f"MemoryStore(<{len(self._records)} records>)"
 
 
 def _copy(record: Record) -> Record:

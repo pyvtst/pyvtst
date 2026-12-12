@@ -4,6 +4,8 @@ Subclass ``StoreContract`` in a test module and give it a ``store`` fixture
 that returns a new, empty store.
 """
 
+import threading
+
 import numpy as np
 import pytest
 
@@ -180,3 +182,72 @@ class StoreContract:
         keys = list(store.keys())
         assert keys == sorted(keys)
         assert len(keys) == 7
+
+
+def run_threads(targets):
+    """Run each callable in its own thread; raise the first error."""
+    errors = []
+
+    def guarded(target):
+        try:
+            target()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=guarded, args=(t,)) for t in targets]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if errors:
+        raise errors[0]
+
+
+class ThreadContract:
+    """Behaviour of a store used from several threads."""
+
+    ROUNDS = 20
+
+    def test_concurrent_puts(self, store):
+        for rnd in range(self.ROUNDS):
+            run_threads(
+                [
+                    lambda t=t, rnd=rnd: [
+                        store.put(f"r{rnd}/t{t}/k{i}", {"t": t, "i": i})
+                        for i in range(50 if rnd == 0 else 5)
+                    ]
+                    for t in range(8)
+                ]
+            )
+        assert len(list(store.keys("r0/"))) == 400
+        for t in range(8):
+            for i in range(50):
+                assert store.get(f"r0/t{t}/k{i}") == {"t": t, "i": i}
+        assert len(list(store.keys())) == 400 + 19 * 8 * 5
+
+    def test_read_during_put(self, store):
+        records = [
+            {"a": np.full(50, float(n)), "n": n, "label": f"v{n}"} for n in range(10)
+        ]
+        store.put("k", records[0])
+        done = threading.Event()
+        seen = []
+
+        def writer():
+            for _ in range(self.ROUNDS):
+                for record in records:
+                    store.put("k", record)
+            done.set()
+
+        def reader():
+            while True:
+                seen.append(store.get("k"))
+                if done.is_set():
+                    break
+
+        run_threads([writer, reader])
+        assert seen
+        for got in seen:
+            assert got is not None
+            n = got["n"]
+            assert_records_equal(got, records[n])

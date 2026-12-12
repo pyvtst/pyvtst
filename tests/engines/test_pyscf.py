@@ -1,4 +1,5 @@
 import re
+import threading
 
 import numpy as np
 import pytest
@@ -282,3 +283,23 @@ def test_coupled_cluster_not_converged(h2, monkeypatch):
     )
     with pytest.raises(EngineError, match="amplitudes did not converge for H2"):
         PySCFEngine("CCSD(T)", "sto-3g").energy(h2)
+
+
+def test_calls_from_two_threads(water, hydroxyl):
+    engine = PySCFEngine("HF", "STO-3G")
+    serial = [engine.energy(water), engine.energy(hydroxyl)]
+    found = {}
+
+    def work(name, mol):
+        found[name] = engine.energy(mol)
+
+    threads = [
+        threading.Thread(target=work, args=("water", water)),
+        threading.Thread(target=work, args=("hydroxyl", hydroxyl)),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert found["water"] == pytest.approx(serial[0], abs=1e-10)
+    assert found["hydroxyl"] == pytest.approx(serial[1], abs=1e-10)

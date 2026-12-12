@@ -14,7 +14,7 @@ import signal
 import subprocess  # nosec B404
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO
 
@@ -31,6 +31,7 @@ def find_executable(
     value: str | os.PathLike[str] | None,
     *,
     resolve_links: bool = False,
+    check: bool = True,
 ) -> str:
     """Locate ``program``: the ``argument`` value, else ``$variable``, else PATH.
 
@@ -46,10 +47,18 @@ def find_executable(
         resolve_links: Follow symbolic links, so the real executable is
             returned. A program that finds its helpers next to the path it was
             called with needs this.
+        check: ``False`` for a program that runs on another computer: the
+            argument or a non-empty variable is returned as given, without a
+            check, and without them ``program`` is returned.
 
     Returns:
         The absolute path of the executable.
     """
+    if not check:
+        from_env = os.environ.get(variable, "")
+        if value is not None:
+            return os.fspath(value)
+        return from_env or program
     if value is not None:
         return _executable(Path(value), argument, resolve_links)
     from_env = os.environ.get(variable, "")
@@ -112,6 +121,10 @@ def execute(
     verbose: bool,
     stdout_path: Path | None = None,
     stderr_path: Path | None = None,
+    on_start: Callable[[subprocess.Popen[str] | subprocess.Popen[bytes]], None]
+    | None = None,
+    on_end: Callable[[subprocess.Popen[str] | subprocess.Popen[bytes]], None]
+    | None = None,
 ) -> tuple[int | None, str]:
     """Run ``args`` in ``cwd``; return the exit status (``None`` if it could
     not start) and the captured output.
@@ -120,7 +133,8 @@ def execute(
     when ``verbose`` it is passed through instead and ``""`` is returned. With
     ``stdout_path`` (and ``stderr_path``) the streams go to those files and
     ``""`` is returned. A stream with no path then follows the same rule as
-    above.
+    above. ``on_start`` gets the process after it starts and ``on_end`` gets it
+    after it ends, so a caller can stop it from another thread.
 
     Raises:
         subprocess.TimeoutExpired: The process ran longer than ``timeout``; it
@@ -153,12 +167,17 @@ def execute(
         except OSError as exc:
             # The Windows error text does not give the program, so add it.
             return None, str(exc) if exc.filename else f"{args[0]}: {exc}"
+        if on_start:
+            on_start(proc)
         try:
             output, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill(proc)
             proc.communicate()
             raise
+        finally:
+            if on_end:
+                on_end(proc)
         return proc.returncode, output or ""
 
 
@@ -182,6 +201,9 @@ def _kill(proc: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
             # A program may start helper processes; the session started for
             # the run holds them all.
             os.killpg(proc.pid, signal.SIGKILL)
+
+
+kill_process = _kill
 
 
 # --- Job directories ---------------------------------------------------------

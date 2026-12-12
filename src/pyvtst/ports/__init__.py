@@ -8,7 +8,12 @@ from pyvtst.ports.engine import (
     EngineResult,
     check_derivatives,
 )
-from pyvtst.ports.errors import ConvergenceError, EngineError
+from pyvtst.ports.errors import (
+    ConvergenceError,
+    EngineError,
+    JobsPendingError,
+    PendingJob,
+)
 from pyvtst.ports.optimizer import OptimizationResult, Optimizer
 from pyvtst.ports.store import (
     Store,
@@ -24,9 +29,11 @@ __all__ = [
     "Engine",
     "EngineError",
     "EngineResult",
+    "JobsPendingError",
     "LevelOfTheory",
     "OptimizationResult",
     "Optimizer",
+    "PendingJob",
     "Store",
     "StoreError",
     "StoreFormatError",

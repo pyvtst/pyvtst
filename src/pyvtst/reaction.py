@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import numbers
 import os
+import threading
 import warnings
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Literal, cast
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Literal, TypeVar, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -36,6 +39,7 @@ from pyvtst.core.internals import (
     validate_internals,
 )
 from pyvtst.core.keys import cache_key
+from pyvtst.core.level import LevelOfTheory
 from pyvtst.core.mep import (
     COORDINATES,
     METHODS,
@@ -80,13 +84,15 @@ from pyvtst.core.vib import (
 )
 from pyvtst.engines.cached import CachedEngine
 from pyvtst.optimizers import GeometricOptimizer
-from pyvtst.ports.engine import Engine
+from pyvtst.parallel import Limiter, SingleFlight, run_group
+from pyvtst.ports.engine import Derivatives, Engine, EngineResult, check_derivatives
 from pyvtst.ports.errors import ConvergenceError
 from pyvtst.ports.optimizer import Optimizer
 from pyvtst.ports.store import Store
 from pyvtst.stores import open_store
 
 FloatArray = npt.NDArray[np.float64]
+T = TypeVar("T")
 
 THEORIES = ("tst", "cvt", "icvt", "muvt")
 VARIATIONAL = ("cvt", "icvt", "muvt")
@@ -223,6 +229,45 @@ class RateResult:
         return _fit(self.T, self.k, model, self.units, stacklevel=3)
 
 
+@dataclass
+class _Shared:
+    """Results that threads of one run share: single flights and species."""
+
+    flights: SingleFlight = field(default_factory=SingleFlight)
+    species: dict[str, StationaryPoint] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+class _Limited(Engine):
+    """A cached engine whose calls hold a slot of a limiter.
+
+    A request that the cache answers takes no slot.
+    """
+
+    def __init__(self, engine: CachedEngine, limiter: Limiter) -> None:
+        self._engine = engine
+        self._limiter = limiter
+
+    @property
+    def level(self) -> LevelOfTheory:
+        return self._engine.level
+
+    def compute(self, mol: Molecule, *, derivatives: Derivatives) -> EngineResult:
+        derivatives = check_derivatives(derivatives)
+        stored = self._engine.lookup(mol, derivatives)
+        if stored is not None:
+            return stored
+        with self._limiter.slot():
+            return self._engine.compute(mol, derivatives=derivatives)
+
+
+def check_jobs(jobs: object) -> int:
+    """Return ``jobs`` if it is an integer of at least 1."""
+    if isinstance(jobs, bool) or not isinstance(jobs, numbers.Integral) or jobs < 1:
+        raise ValueError(f"jobs: must be an integer of at least 1, got {jobs!r}")
+    return int(jobs)
+
+
 class Reaction:
     """A gas-phase reaction: optimizes stationary points and computes rates.
 
@@ -253,6 +298,16 @@ class Reaction:
             partition functions, rate constants and tunneling all use scaled
             frequencies. It is not part of any cache key: a reaction with
             another factor on the same store reuses every engine result.
+        jobs: The largest number of engine and optimizer calls of this
+            reaction that run at the same time, an integer of at least 1. With
+            more than 1, independent work runs in threads: the optimization
+            and the Hessian of each species, the two branches of the path, the
+            Hessians along the path and the high-level energies. The engines
+            and optimizers must then be safe to call from several threads.
+            Results do not depend on ``jobs``, and it is not part of any cache
+            key. With ``"euler"`` paths and ``jobs`` above 1, the walk asks
+            only for gradients and the Hessians come after it, which costs one
+            more run for each Hessian point.
 
     Construction checks that reactants, transition state and products have
     the same elements and total charge, and makes no engine calls. A total
@@ -282,8 +337,10 @@ class Reaction:
         store: Store | str | os.PathLike[str] | None = None,
         freq_scale: float = 1.0,
         high_level: Engine | None = None,
+        jobs: int = 1,
     ) -> None:
         scale = check_freq_scale(freq_scale)
+        njobs = check_jobs(jobs)
         if high_level is not None and not isinstance(high_level, Engine):
             raise TypeError(
                 "high_level: expected an Engine or None, got "
@@ -326,6 +383,44 @@ class Reaction:
                 else CachedEngine(high_level, self.store)
             )
         self._hl_points: StationaryPoints | None = None
+        self._optimize_lock = threading.RLock()
+        self._hl_lock = threading.RLock()
+        self._jobs = njobs
+        self._limiter: Limiter | None = Limiter(njobs) if njobs > 1 else None
+        self._shared = _Shared()
+        self._set_engines()
+
+    def _set_engines(self) -> None:
+        """Build the engines that this reaction calls, with the limiter."""
+        self._run_engine: Engine = self._limited(self.engine)
+        self._run_high: Engine | None = (
+            None if self.high_level is None else self._limited(self.high_level)
+        )
+
+    def _limited(self, engine: Engine) -> Engine:
+        if self._limiter is None or not isinstance(engine, CachedEngine):
+            return engine
+        return _Limited(engine, self._limiter)
+
+    def _slot(self) -> contextlib.AbstractContextManager[None]:
+        """A slot of the limiter for one engine or optimizer call."""
+        return (
+            contextlib.nullcontext() if self._limiter is None else self._limiter.slot()
+        )
+
+    def _group(self, tasks: Sequence[Callable[[], T]]) -> list[T]:
+        """Run independent tasks; see :func:`pyvtst.parallel.run_group`."""
+        return run_group(tasks, jobs=self._jobs, limiter=self._limiter)
+
+    def _share(self, jobs: int, limiter: Limiter | None, shared: _Shared) -> None:
+        """Use another limit and shared results for the time of one run."""
+        self._saved = (self._jobs, self._limiter, self._shared)
+        self._jobs, self._limiter, self._shared = jobs, limiter, shared
+        self._set_engines()
+
+    def _unshare(self) -> None:
+        self._jobs, self._limiter, self._shared = self._saved
+        self._set_engines()
 
     @property
     def path_degeneracy(self) -> float:
@@ -366,20 +461,27 @@ class Reaction:
             ConvergenceError: An optimization did not converge; the message
                 starts with the species.
         """
-        if self._points is None:
-            reactants = tuple(
-                self._characterize(mol, "minimum", f"reactant {i}")
-                for i, mol in enumerate(self.reactants, start=1)
+        with self._optimize_lock:
+            if self._points is None:
+                self._points = self._optimized_species()
+            return self._points
+
+    def _optimized_species(self) -> StationaryPoints:
+        """Characterize every species, as one group of independent tasks."""
+        roles: list[tuple[Molecule, Literal["minimum", "saddle"], str]] = [
+            (mol, "minimum", f"reactant {i}")
+            for i, mol in enumerate(self.reactants, start=1)
+        ]
+        roles.append((self.ts, "saddle", "transition state"))
+        if self.products is not None:
+            roles.extend(
+                (mol, "minimum", f"product {i}")
+                for i, mol in enumerate(self.products, start=1)
             )
-            ts = self._characterize(self.ts, "saddle", "transition state")
-            products = None
-            if self.products is not None:
-                products = tuple(
-                    self._characterize(mol, "minimum", f"product {i}")
-                    for i, mol in enumerate(self.products, start=1)
-                )
-            self._points = StationaryPoints(reactants, ts, products)
-        return self._points
+        found = self._group([partial(self._characterize, *role) for role in roles])
+        n = len(self.reactants)
+        products = None if self.products is None else tuple(found[n + 1 :])
+        return StationaryPoints(tuple(found[:n]), found[n], products)
 
     def rates(
         self,
@@ -673,21 +775,25 @@ class Reaction:
         return path
 
     def _hl_energy(self, mol: Molecule) -> float:
-        return cast(Engine, self.high_level).energy(mol)
+        return cast(Engine, self._run_high).energy(mol)
 
     def _dual_level_points(self) -> StationaryPoints:
         """The optimized stationary points with HL electronic energies."""
-        if self._hl_points is None:
-            ll = self.optimize()
-
-            def hl(sp: StationaryPoint) -> StationaryPoint:
-                return dual_level_point(sp, self._hl_energy(sp.molecule))
-
-            products = None if ll.products is None else tuple(map(hl, ll.products))
-            self._hl_points = StationaryPoints(
-                tuple(map(hl, ll.reactants)), hl(ll.ts), products
-            )
-        return self._hl_points
+        with self._hl_lock:
+            if self._hl_points is None:
+                ll = self.optimize()
+                species = [*ll.reactants, ll.ts, *(ll.products or ())]
+                energies = self._group(
+                    [partial(self._hl_energy, sp.molecule) for sp in species]
+                )
+                found = [
+                    dual_level_point(sp, energy)
+                    for sp, energy in zip(species, energies, strict=True)
+                ]
+                n = len(ll.reactants)
+                products = None if ll.products is None else tuple(found[n + 1 :])
+                self._hl_points = StationaryPoints(tuple(found[:n]), found[n], products)
+            return self._hl_points
 
     def _correction(
         self,
@@ -699,9 +805,8 @@ class Reaction:
         ll = self.optimize()
         # Selection checks the s values against the path before any HL call.
         chosen = select_points(path, DEFAULT_POINTS if points is None else points)
-        hl = self._dual_level_points()
+        nodes = sorted({*chosen, path.ts_index}, key=lambda i: float(path.s[i]))
         products = cast(tuple[StationaryPoint, ...], ll.products)
-        hl_products = cast(tuple[StationaryPoint, ...], hl.products)
         s0, l_range = mapped_range(
             sum(r.energy for r in ll.reactants),
             ll.ts.energy,
@@ -709,7 +814,14 @@ class Reaction:
             unscaled_imaginary_frequency(ll.ts),
             length,
         )
-        nodes = sorted({*chosen, path.ts_index}, key=lambda i: float(path.s[i]))
+        # One group for every high-level energy, so all the jobs go out
+        # together. The order of the calls is the order of the serial run:
+        # the stationary points, then the path nodes.
+        needed = [sp.molecule for sp in (*ll.reactants, ll.ts, *(ll.products or ()))]
+        needed += [path.molecules[i] for i in nodes]
+        self._group([partial(self._hl_energy, mol) for mol in needed])
+        hl = self._dual_level_points()
+        hl_products = cast(tuple[StationaryPoint, ...], hl.products)
         dv = [
             self._hl_energy(path.molecules[i]) - float(path.energies[i]) for i in nodes
         ]
@@ -861,42 +973,57 @@ class Reaction:
         x0 = to_mass_scaled(mol0, mol0.coords)
         start = MEPPoint(0, x0, ts.energy, np.zeros_like(x0))
 
-        def compute(index: int, x: FloatArray) -> MEPPoint:
-            mol = mol0.replace(coords=from_mass_scaled(mol0, x))
-            wanted = index % every == 0
-            result = self.engine.compute(
-                mol, derivatives="hessian" if wanted else "gradient"
-            )
-            energy, gradient = result.energy, result.require("gradient")
-            hessian = result.require("hessian") if wanted else None
-            raw[index] = _PointRecord(index, mol, energy, gradient)
-            return MEPPoint(
-                index,
-                to_mass_scaled(mol0, mol.coords),
-                energy,
-                gradient.reshape(-1) / scale,
-                None if hessian is None else hessian / np.outer(scale, scale),
-            )
+        # An Euler walk with several jobs asks for gradients only. The Hessians
+        # come after the walk, in one group of independent calls.
+        defer = meth == "euler" and self._jobs > 1
+
+        def make_compute(
+            raw: dict[int, _PointRecord],
+        ) -> Callable[[int, FloatArray], MEPPoint]:
+            def compute(index: int, x: FloatArray) -> MEPPoint:
+                mol = mol0.replace(coords=from_mass_scaled(mol0, x))
+                wanted = index % every == 0 and not defer
+                result = self._run_engine.compute(
+                    mol, derivatives="hessian" if wanted else "gradient"
+                )
+                energy, gradient = result.energy, result.require("gradient")
+                hessian = result.require("hessian") if wanted else None
+                raw[index] = _PointRecord(index, mol, energy, gradient)
+                return MEPPoint(
+                    index,
+                    to_mass_scaled(mol0, mol.coords),
+                    energy,
+                    gradient.reshape(-1) / scale,
+                    None if hessian is None else hessian / np.outer(scale, scale),
+                )
+
+            return compute
 
         def basis(x: FloatArray) -> FloatArray:
             return internal_basis(mol0.replace(coords=from_mass_scaled(mol0, x)))
 
-        raw: dict[int, _PointRecord] = {}
-        branches: dict[str, tuple[list[_PointRecord], StopReason]] = {}
-        for branch, direction in (("minus", -1.0), ("plus", 1.0)):
+        def trace(
+            branch: str, direction: float
+        ) -> tuple[list[_PointRecord], StopReason]:
+            # Each branch keeps its own records: the point numbers repeat.
+            raw: dict[int, _PointRecord] = {}
             limit = hi if branch == product_branch else -lo
-            branches[branch] = self._trace_stored(
+            return self._trace_stored(
                 f"{prefix}/{branch}",
                 mol0,
                 start,
                 x0 + direction * step * tv,
-                compute,
+                make_compute(raw),
                 raw,
                 ds=step,
                 n_max=round(limit / step),
                 method=meth,
                 basis=basis if meth == "lqa" else None,
             )
+
+        sides = (("minus", -1.0), ("plus", 1.0))
+        traced = self._group([partial(trace, *side) for side in sides])
+        branches = {side[0]: found for side, found in zip(sides, traced, strict=True)}
 
         reactant_branch = "plus" if product_branch == "minus" else "minus"
         reactant, stop_reactant = branches[reactant_branch]
@@ -914,8 +1041,16 @@ class Reaction:
                     stacklevel=2,
                 )
 
-        ts_record = _PointRecord(0, mol0, ts.energy, self.engine.gradient(mol0))
+        ts_record = _PointRecord(0, mol0, ts.energy, self._run_engine.gradient(mol0))
         ordered = [*reversed(reactant), ts_record, *product]
+        if defer:
+            self._group(
+                [
+                    partial(self._run_engine.hessian, r.molecule)
+                    for r in ordered
+                    if r.index % every == 0
+                ]
+            )
         s = np.array(
             [-r.index * step for r in reversed(reactant)]
             + [0.0]
@@ -930,7 +1065,7 @@ class Reaction:
                 frequencies.append(None)
                 curvature.append(None)
                 continue
-            hessian = self.engine.hessian(record.molecule)
+            hessian = self._run_engine.hessian(record.molecule)
             gradient = None if record.index == 0 else record.gradient
             ts_mode = ts.modes[0] if ts.modes is not None else None
             if coords == "redundant":
@@ -1054,14 +1189,48 @@ class Reaction:
     def _characterize(
         self, guess: Molecule, kind: Literal["minimum", "saddle"], role: str
     ) -> StationaryPoint:
+        """Optimize ``guess`` and compute its Hessian, once for each run.
+
+        Threads of one run that ask for the same species wait for the first
+        one, also in other channels, so each species is computed once.
+        """
+        shared = self._shared
+        key = cache_key(
+            f"species/{kind}",
+            guess,
+            self.engine.level,
+            optimizer="" if guess.n_atoms == 1 else self.optimizer.key(),
+            engine=self._engine_id,
+            freq_scale=self._freq_scale,
+            store=id(self.store),
+        )
+
+        def lookup() -> StationaryPoint | None:
+            with shared.lock:
+                return shared.species.get(key)
+
+        def compute() -> StationaryPoint:
+            sp = self._computed_species(guess, kind, role)
+            with shared.lock:
+                shared.species[key] = sp
+            return sp
+
+        return shared.flights.run(key, lookup, compute)
+
+    def _computed_species(
+        self, guess: Molecule, kind: Literal["minimum", "saddle"], role: str
+    ) -> StationaryPoint:
         label = species_label(guess, role)
         if guess.n_atoms == 1:
             return StationaryPoint.from_frequencies(
-                guess, self.engine.energy(guess), [], freq_scale=self._freq_scale
+                guess,
+                self._run_engine.energy(guess),
+                [],
+                freq_scale=self._freq_scale,
             )
         mol, energy = self._optimized(guess, kind, label)
         sp = StationaryPoint.from_hessian(
-            mol, energy, self.engine.hessian(mol), freq_scale=self._freq_scale
+            mol, energy, self._run_engine.hessian(mol), freq_scale=self._freq_scale
         )
         check_character(sp, kind, label)
         return sp
@@ -1084,10 +1253,11 @@ class Reaction:
             if hit is not None:
                 return hit
         try:
-            if kind == "minimum":
-                result = optimizer.minimize(guess, self.engine)
-            else:
-                result = optimizer.saddle(guess, self.engine)
+            with self._slot():
+                if kind == "minimum":
+                    result = optimizer.minimize(guess, self._run_engine)
+                else:
+                    result = optimizer.saddle(guess, self._run_engine)
         except ConvergenceError as exc:
             raise ConvergenceError(f"{label}: {exc}", exc.last_molecule) from exc
         mol = guess.replace(coords=result.molecule.coords)
