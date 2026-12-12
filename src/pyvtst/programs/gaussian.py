@@ -49,6 +49,7 @@ from pyvtst.programs.runners import (
     LocalRunner,
     Resources,
     Runner,
+    note_job,
 )
 
 FloatArray = npt.NDArray[np.float64]
@@ -81,6 +82,9 @@ COORDINATE_TOLERANCE = 1e-6
 
 # Lines of the Gaussian log quoted in error messages.
 LOG_TAIL_LINES = 20
+
+# Gaussian's scratch files, removed at the end of a scheduler job.
+SCRATCH_PATTERNS = ("Gau-*",)
 
 INPUT_NAME = "job.gjf"
 LOG_NAME = "job.log"
@@ -540,29 +544,33 @@ def run_job(
                 parallel="threads",
             ),
             settings.verbose,
+            inputs=(INPUT_NAME,),
+            scratch=SCRATCH_PATTERNS,
         )
         outcome = runner.run(job)
+        outdir = outcome.directory or jobdir
+        note_job(runner, outdir)
         statuses, outputs = outcome.statuses, outcome.outputs
         status = statuses[0] if statuses else None
         output = outputs[0] if outputs else ""
-        log_path = jobdir / LOG_NAME
+        log_path = outdir / LOG_NAME
         log = (
             log_path.read_text(encoding="utf-8", errors="replace")
             if log_path.is_file()
             else ""
         )
-        if outcome.timed_out:
-            failure: str | None = (
+        if outcome.reason is not None:
+            failure: str | None = outcome.reason
+        elif outcome.timed_out:
+            failure = (
                 f"Gaussian did not finish within {settings.timeout:g} s and was stopped"
             )
-        elif outcome.reason is not None:
-            failure = f"Gaussian job failed: {outcome.reason}"
         else:
             failure = _failure(status, log)
         fchk: Fchk | None = None
         fchk_failure: str | None = "Gaussian failed"
         if failure is None or (formchk_on_failure and not outcome.timed_out):
-            fchk, fchk_failure = _read_fchk(settings, jobdir, outcome)
+            fchk, fchk_failure = _read_fchk(settings, outdir, outcome)
         return JobResult(log, output, failure, fchk, fchk_failure)
 
 

@@ -17,6 +17,7 @@ from pyvtst.core.units import HARTREE_TO_KCAL_PER_MOL
 from pyvtst.inputfile.build import ChannelFits, RunLog
 from pyvtst.inputfile.registry import DEFAULT_REGISTRY, Registry
 from pyvtst.inputfile.schema import AdapterSpec, InputSpec, MEPSpec
+from pyvtst.ports.errors import JobsPendingError
 from pyvtst.reaction import RateResult, StationaryPoints
 
 WIDTH = 78
@@ -134,6 +135,12 @@ def render(
         out.append("pyvtst finished normally")
     elif isinstance(exc, KeyboardInterrupt):
         out.append("pyvtst stopped with an error: interrupted")
+    elif isinstance(exc, JobsPendingError):
+        out.append(f"pyvtst stopped: {exc}")
+        out.append("pending jobs (scheduler, identifier, directory):")
+        out.extend(
+            f"  {job.scheduler}  {job.identifier}  {job.directory}" for job in exc.jobs
+        )
     else:
         out.append(f"pyvtst stopped with an error: {exc}")
     return "\n".join(out) + "\n"
@@ -168,6 +175,9 @@ def _settings(log: RunLog) -> list[str]:
         lines += _adapter("optimizer", spec.optimizer)
     else:
         lines += _default_optimizer(log.registry)
+    if spec.scheduler is not None:
+        lines += _adapter("scheduler", spec.scheduler)
+    lines.append(f"jobs: {spec.jobs}")
     lines.append(f"freq_scale: {spec.freq_scale:g}")
     lines.append(f"store: {spec.store if spec.store is not None else 'in memory'}")
     lines.append("inline geometries: angstrom unless 'units' says otherwise")

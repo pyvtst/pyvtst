@@ -11,11 +11,12 @@ from pyvtst.inputfile.build import execute
 from pyvtst.inputfile.registry import DEFAULT_REGISTRY, Registry
 from pyvtst.inputfile.report import write_report
 from pyvtst.inputfile.schema import InputError, load
-from pyvtst.ports.errors import ConvergenceError, EngineError
+from pyvtst.ports.errors import ConvergenceError, EngineError, JobsPendingError
 
 EXIT_OK = 0
 EXIT_CALCULATION = 1
 EXIT_INPUT = 2
+EXIT_PENDING = 3
 EXIT_INTERRUPTED = 130
 
 # Errors a calculation can stop with that are not bugs in pyvtst: the user
@@ -47,7 +48,9 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
 
     Exit codes: 0 when every rate job finished, 2 when the input could not be
     loaded (nothing is computed and no report is written), 1 when a
-    calculation failed (the report ends with the error), 130 on Ctrl-C.
+    calculation failed (the report ends with the error), 3 when scheduler
+    jobs are pending after ``--no-wait`` (the report lists them), 130 on
+    Ctrl-C (after the cancellation of the scheduler jobs).
     """
     from pyvtst import __version__  # noqa: PLC0415
 
@@ -69,6 +72,12 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
         help="run at most N engine and optimizer calls at the same time "
         "(replaces the jobs value of the file)",
     )
+    parser.add_argument(
+        "--no-wait",
+        action="store_true",
+        help="submit the scheduler jobs that can start and stop without a wait "
+        "(exit code 3); run the same command again later to continue",
+    )
     parser.add_argument("--version", action="version", version=f"pyvtst {__version__}")
     args = parser.parse_args(argv)
     reg = DEFAULT_REGISTRY if registry is None else registry
@@ -81,7 +90,7 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
         return EXIT_INPUT
 
     output = Path(args.output) if args.output else Path(args.input).with_suffix(".out")
-    log = execute(spec, reg, jobs=args.jobs)
+    log = execute(spec, reg, jobs=args.jobs, wait=not args.no_wait)
     for warning in log.warnings:
         print(f"pyvtst: warning: {warning}", file=sys.stderr)
     write_report(log, output)
@@ -90,6 +99,13 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
     if failure is None:
         print(output)
         return EXIT_OK
+    if isinstance(failure, JobsPendingError):
+        print(
+            f"pyvtst: {len(failure.jobs)} scheduler job(s) not finished; run the "
+            f"same command again later. Report: {output}",
+            file=sys.stderr,
+        )
+        return EXIT_PENDING
     if isinstance(failure, KeyboardInterrupt):
         print(f"pyvtst: interrupted; partial report in {output}", file=sys.stderr)
         return EXIT_INTERRUPTED

@@ -79,6 +79,12 @@ result = rxn.rates([200, 300, 500], theory="cvt", tunneling="sct", path=path)
 print(result.table())
 ```
 
+On a computer with many cores, `Reaction(..., jobs=4)` runs independent
+calculations at the same time. On a cluster, Gaussian and ORCA jobs can go to
+HTCondor; see [Clusters and batch schedulers](user/clusters.md).
+From the shell, `pyvtst h3.toml --jobs 4` does the same, and `--no-wait`
+submits the scheduler jobs and stops.
+
 See [Variational transition state theory](user/cvt.md),
 [Multidimensional tunneling](user/tunneling.md) and
 [Frequency scale factors](user/scaling.md).

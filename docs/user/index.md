@@ -21,6 +21,7 @@ engines
 optimization
 caching
 inputfile
+clusters
 ```
 
 ```{toctree}

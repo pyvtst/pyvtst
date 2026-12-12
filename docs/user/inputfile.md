@@ -62,6 +62,8 @@ Run it with the `pyscf`, `geometric` and `hdf5` extras installed:
 pyvtst h3.toml           # writes h3.out next to h3.toml
 pyvtst h3.toml -o runs/h3-b3lyp.out
 python -m pyvtst h3.toml # the same
+pyvtst h3.toml --jobs 4  # at most 4 engine and optimizer calls at the same time
+pyvtst h3.toml --no-wait # submit the scheduler jobs, stop with exit code 3
 ```
 
 All `[[rates]]` jobs share one `Reaction`: the stationary points and the path
@@ -81,6 +83,7 @@ did you mean 'mult'?`. Array indices (in `T` or `internals`) count from 0.
 | `title` | string | none | Free text, printed in the report |
 | `store` | string | in memory | Path of the HDF5 result store (needs `hdf5`) |
 | `freq_scale` | number | 1.0 | Frequency scale factor; see [Frequency scaling](scaling.md) |
+| `jobs` | integer | 1 | The largest number of engine and optimizer calls at the same time, over all channels; see [Clusters](clusters.md#parallel-work-jobs) |
 
 A file has either one `[ts]` table or `[channels.<name>]` tables.
 
@@ -230,6 +233,23 @@ basis = "cc-pVDZ"
 frozen_core = true
 ```
 
+### `[scheduler]`
+
+An optional table that sends the Gaussian and ORCA jobs to a batch
+scheduler. `type` is `"htcondor"`. The other keys are the
+arguments of the runner; see
+[Clusters and batch schedulers](clusters.md#runner-arguments).
+
+| `type` | Optional |
+|---|---|
+| `"htcondor"` | `setup`, `extra`, `memory_mb`, `queue_timeout`, `poll_interval`, `requirements`, `transfer_files` |
+
+The scheduler applies to `[engine]`, `[optimizer]` and `[high_level]` when they
+run Gaussian or ORCA. A file with a scheduler needs one of them. Without
+`workdir`, the jobs of `h3.toml` go to the directory `h3-jobs` next to the
+file. Loading a file does not need the scheduler commands; the run looks for
+them when it starts.
+
 ### `[mep]`
 
 The options of `Reaction.compute_mep()`: `s_min`, `s_max`, `ds` (bohr),
@@ -305,6 +325,7 @@ file, for example `c6h6_oh_addition_mep.xyz`.
 | 0 | Every job finished |
 | 1 | A calculation failed (no convergence, wrong number of imaginary frequencies, missing extra); the report ends with the error |
 | 2 | The input could not be loaded; nothing was computed and no report written |
+| 3 | Scheduler jobs are pending after `--no-wait`; the report lists them. Run the same command again later |
 | 130 | Interrupted with Ctrl-C; the report has what finished |
 
 ## From Python
@@ -316,3 +337,7 @@ spec = inputfile.load("h3.toml")  # validate only; raises InputError
 results = inputfile.run("h3.toml", output="h3.out")
 print(results[1].table())
 ```
+
+`run` also takes `jobs=`, which replaces the `jobs` value of the file, and
+`wait=False`, which gives the scheduler the no-wait mode. With pending jobs,
+`run` writes the report and then raises `JobsPendingError`.

@@ -45,7 +45,14 @@ from pyvtst.core.units import ANGSTROM_TO_BOHR
 from pyvtst.programs import process
 from pyvtst.programs.process import job_name as job_name
 from pyvtst.programs.process import label as label
-from pyvtst.programs.runners import Command, Job, LocalRunner, Resources, Runner
+from pyvtst.programs.runners import (
+    Command,
+    Job,
+    LocalRunner,
+    Resources,
+    Runner,
+    note_job,
+)
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -792,22 +799,26 @@ def run_job(settings: RunSettings, deck: str, name: str) -> JobResult:
                 parallel="mpi",
             ),
             False,
+            inputs=(INPUT_NAME,),
+            scratch=SCRATCH_PATTERNS,
         )
-        outcome = (settings.runner or LocalRunner()).run(job)
-        timed_out = outcome.timed_out
+        runner = settings.runner or LocalRunner()
+        outcome = runner.run(job)
+        outdir = outcome.directory or jobdir
+        note_job(runner, outdir)
         status = outcome.statuses[0] if outcome.statuses else None
         message = outcome.outputs[0] if outcome.outputs else ""
-        log = _read(jobdir / LOG_NAME)
-        err = _read(jobdir / ERR_NAME) or message
-        files = {n: _read(jobdir / n) for n in RESULT_NAMES if (jobdir / n).is_file()}
+        log = _read(outdir / LOG_NAME)
+        err = _read(outdir / ERR_NAME) or message
+        files = {n: _read(outdir / n) for n in RESULT_NAMES if (outdir / n).is_file()}
         if settings.workdir is not None:
-            _remove_scratch(jobdir)
-        if timed_out:
-            failure: str | None = (
+            _remove_scratch(outdir)
+        if outcome.reason is not None:
+            failure: str | None = outcome.reason
+        elif outcome.timed_out:
+            failure = (
                 f"ORCA did not finish within {settings.timeout:g} s and was stopped"
             )
-        elif outcome.reason is not None:
-            failure = f"ORCA job failed: {outcome.reason}"
         else:
             failure = _failure(status, log, err)
         return JobResult(log, err, failure, files)

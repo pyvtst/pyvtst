@@ -5,13 +5,14 @@ from __future__ import annotations
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from pyvtst.channels import MultiChannelReaction, MultiChannelResult
 from pyvtst.core.arrhenius import ArrheniusFit, MultiArrheniusFit
 from pyvtst.core.mep import ReactionPath
-from pyvtst.inputfile.registry import Registry
-from pyvtst.inputfile.schema import InputSpec, RateJob
+from pyvtst.inputfile.registry import AdapterEntry, Registry
+from pyvtst.inputfile.schema import AdapterSpec, InputSpec, RateJob
 from pyvtst.ports import Engine, Optimizer
 from pyvtst.reaction import RateResult, Reaction, StationaryPoints
 from pyvtst.stores import open_store
@@ -66,10 +67,17 @@ class RunLog:
     exception: BaseException | None = None
 
 
-def execute(spec: InputSpec, registry: Registry, *, jobs: int | None = None) -> RunLog:
+def execute(
+    spec: InputSpec,
+    registry: Registry,
+    *,
+    jobs: int | None = None,
+    wait: bool = True,
+) -> RunLog:
     """Run every step of ``spec``, recording results, warnings and any error.
 
     ``jobs`` replaces the input's ``jobs`` value when it is not ``None``.
+    ``wait=False`` gives the scheduler runner the no-wait mode.
 
     Exceptions (and Ctrl-C) are recorded in :attr:`RunLog.exception` rather
     than raised, so the caller can report what finished before them.
@@ -78,24 +86,38 @@ def execute(spec: InputSpec, registry: Registry, *, jobs: int | None = None) -> 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            _steps(spec, registry, log, spec.jobs if jobs is None else jobs)
+            _steps(spec, registry, log, spec.jobs if jobs is None else jobs, wait)
         except (Exception, KeyboardInterrupt) as exc:
             log.exception = exc
     log.warnings = [str(w.message) for w in caught]
     return log
 
 
-def _steps(spec: InputSpec, registry: Registry, log: RunLog, jobs: int) -> None:
-    engine = registry.engines[spec.engine.type].build(spec.engine.kwargs)
+def _steps(
+    spec: InputSpec, registry: Registry, log: RunLog, jobs: int, wait: bool
+) -> None:
+    runner = None
+    if spec.scheduler is not None:
+        entry = registry.schedulers[spec.scheduler.type]
+        runner = entry.build({**spec.scheduler.kwargs, "wait": wait})
+    workdir = str(Path(spec.path).absolute().parent / f"{Path(spec.path).stem}-jobs")
+
+    def build(entry: AdapterEntry, adapter: AdapterSpec) -> Any:
+        kwargs = adapter.kwargs
+        if runner is not None and entry.accepts_runner:
+            # One runner for every adapter, so one poll thread for the run.
+            kwargs["runner"] = runner
+            if kwargs.get("workdir") is None:
+                kwargs["workdir"] = workdir
+        return entry.build(kwargs)
+
+    engine = build(registry.engines[spec.engine.type], spec.engine)
     optimizer = None
     if spec.optimizer is not None:
-        entry = registry.optimizers[spec.optimizer.type]
-        optimizer = entry.build(spec.optimizer.kwargs)
+        optimizer = build(registry.optimizers[spec.optimizer.type], spec.optimizer)
     high_level = None
     if spec.high_level is not None:
-        high_level = registry.engines[spec.high_level.type].build(
-            spec.high_level.kwargs
-        )
+        high_level = build(registry.engines[spec.high_level.type], spec.high_level)
     if spec.channels is not None:
         _channel_steps(spec, engine, optimizer, high_level, log, jobs)
         return

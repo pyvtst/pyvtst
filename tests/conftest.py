@@ -1,12 +1,17 @@
 """Shared fixtures: the analytic LEPS engine, fake Gaussian and ORCA programs
 and H / H2 / H3 structures."""
 
+import os
+import sys
+
 import pytest
 
 from pyvtst import Molecule
+from tests.fakes import htcondor as fake_htcondor_module
 from tests.fakes import orca as fake_orca_module
 from tests.fakes.gaussian import install
 from tests.fakes.leps import LEPSEngine
+from tests.fakes.scheduler import MODE_VARIABLE, STATE_VARIABLE
 
 
 @pytest.fixture
@@ -33,6 +38,25 @@ def fake_orca(tmp_path, monkeypatch):
     monkeypatch.setenv("PYVTST_ORCA", str(fake.orca))
     monkeypatch.delenv("FAKE_ORCA_MODE", raising=False)
     return fake
+
+
+def _scheduler(module, tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("the fake schedulers need sh and fcntl")
+    fake = module.install(tmp_path / f"fake-{module.__name__.rsplit('.', 1)[-1]}")
+    monkeypatch.setenv("PATH", f"{fake.bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(STATE_VARIABLE, str(fake.state))
+    monkeypatch.delenv(MODE_VARIABLE, raising=False)
+    return fake
+
+
+@pytest.fixture
+def fake_htcondor(tmp_path, monkeypatch):
+    """Fake HTCondor commands on PATH; set FAKE_SCHEDULER_MODE=idle to keep
+    jobs in the queue."""
+    fake = _scheduler(fake_htcondor_module, tmp_path, monkeypatch)
+    yield fake
+    fake.stop_workers()
 
 
 @pytest.fixture
