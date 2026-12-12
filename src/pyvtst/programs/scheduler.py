@@ -109,7 +109,7 @@ def optional_text(value: object, name: str) -> str | None:
 
 
 class SchedulerRunner(ABC):
-    """The base of :class:`HTCondorRunner` and :class:`SlurmRunner`.
+    """The base of the scheduler runners, for example :class:`HTCondorRunner`.
 
     Subclasses give the scheduler name, the commands and the four scheduler
     steps: write the submission, submit, query and remove.
@@ -182,9 +182,9 @@ class SchedulerRunner(ABC):
         """Lines of the job script before the commands (directives)."""
         return []
 
+    @abstractmethod
     def _shared_directory(self) -> bool:
         """Whether the job runs in its job directory on a shared file system."""
-        return True
 
     # --- Helpers for subclasses ------------------------------------------------
 

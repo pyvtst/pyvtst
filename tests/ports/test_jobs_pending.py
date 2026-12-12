@@ -13,8 +13,8 @@ def test_jobs_and_message(tmp_path):
 
 
 def test_plural_and_duplicates_removed():
-    a = PendingJob("slurm", "1", Path("a"))
-    b = PendingJob("slurm", "2", Path("b"))
+    a = PendingJob("htcondor", "1", Path("a"))
+    b = PendingJob("htcondor", "2", Path("b"))
     error = JobsPendingError([a, b, a])
     assert error.jobs == (a, b)
     assert "2 scheduler jobs are not finished" in str(error)

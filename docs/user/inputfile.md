@@ -236,14 +236,13 @@ frozen_core = true
 ### `[scheduler]`
 
 An optional table that sends the Gaussian and ORCA jobs to a batch
-scheduler. `type` is `"htcondor"` or `"slurm"`. The other keys are the
+scheduler. `type` is `"htcondor"`. The other keys are the
 arguments of the runner; see
 [Clusters and batch schedulers](clusters.md#runner-arguments).
 
 | `type` | Optional |
 |---|---|
 | `"htcondor"` | `setup`, `extra`, `memory_mb`, `queue_timeout`, `poll_interval`, `requirements`, `transfer_files` |
-| `"slurm"` | `setup`, `extra`, `memory_mb`, `queue_timeout`, `poll_interval`, `partition`, `account`, `qos` |
 
 The scheduler applies to `[engine]`, `[optimizer]` and `[high_level]` when they
 run Gaussian or ORCA. A file with a scheduler needs one of them. Without

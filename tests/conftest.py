@@ -9,7 +9,6 @@ import pytest
 from pyvtst import Molecule
 from tests.fakes import htcondor as fake_htcondor_module
 from tests.fakes import orca as fake_orca_module
-from tests.fakes import slurm as fake_slurm_module
 from tests.fakes.gaussian import install
 from tests.fakes.leps import LEPSEngine
 from tests.fakes.scheduler import MODE_VARIABLE, STATE_VARIABLE
@@ -56,15 +55,6 @@ def fake_htcondor(tmp_path, monkeypatch):
     """Fake HTCondor commands on PATH; set FAKE_SCHEDULER_MODE=idle to keep
     jobs in the queue."""
     fake = _scheduler(fake_htcondor_module, tmp_path, monkeypatch)
-    yield fake
-    fake.stop_workers()
-
-
-@pytest.fixture
-def fake_slurm(tmp_path, monkeypatch):
-    """Fake Slurm commands on PATH; set FAKE_SCHEDULER_MODE=idle to keep jobs
-    in the queue."""
-    fake = _scheduler(fake_slurm_module, tmp_path, monkeypatch)
     yield fake
     fake.stop_workers()
 

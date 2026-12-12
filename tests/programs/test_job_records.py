@@ -8,14 +8,14 @@ import pytest
 from pyvtst import Molecule
 from pyvtst.engines import CachedEngine, GaussianEngine, OrcaEngine
 from pyvtst.ports import EngineError, JobsPendingError, PendingJob
-from pyvtst.programs import HTCondorRunner, SlurmRunner
+from pyvtst.programs import HTCondorRunner
 from pyvtst.programs.runners import Command, Job, Resources
 from pyvtst.programs.scheduler import job_fingerprint
 from pyvtst.stores import MemoryStore
 from tests.fakes.scheduler import MODE_VARIABLE, record_of
 from tests.test_reaction import mep_reaction
 
-RUNNERS = {"htcondor": HTCondorRunner, "slurm": SlurmRunner}
+RUNNERS = {"htcondor": HTCondorRunner}
 
 
 @pytest.fixture(params=sorted(RUNNERS))
@@ -59,11 +59,11 @@ def submit_three(name, workdir, monkeypatch):
 
 
 def submissions(fake):
-    return len(fake.calls("condor_submit")) + len(fake.calls("sbatch"))
+    return len(fake.calls("condor_submit"))
 
 
 def cancellations(fake):
-    return len(fake.calls("condor_rm")) + len(fake.calls("scancel"))
+    return len(fake.calls("condor_rm"))
 
 
 # --- fingerprints ------------------------------------------------------------------
@@ -99,7 +99,7 @@ def test_different_job_gives_another_fingerprint(tmp_path, change):
 
 def test_scheduler_is_part_of_the_fingerprint(tmp_path):
     job = built_job(tmp_path, "a")
-    assert job_fingerprint("htcondor", job) != job_fingerprint("slurm", job)
+    assert job_fingerprint("htcondor", job) != job_fingerprint("other", job)
 
 
 @pytest.mark.parametrize("program", ["gaussian", "orca"])

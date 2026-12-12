@@ -1,4 +1,4 @@
-"""The shared part of the fake HTCondor and Slurm commands.
+"""The shared part of the fake scheduler commands.
 
 The fakes keep the queue as one JSON file for each job in a state directory,
 named by ``$FAKE_SCHEDULER_STATE``. A submission starts a worker process that

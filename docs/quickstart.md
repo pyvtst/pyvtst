@@ -81,7 +81,7 @@ print(result.table())
 
 On a computer with many cores, `Reaction(..., jobs=4)` runs independent
 calculations at the same time. On a cluster, Gaussian and ORCA jobs can go to
-HTCondor or Slurm; see [Clusters and batch schedulers](user/clusters.md).
+HTCondor; see [Clusters and batch schedulers](user/clusters.md).
 From the shell, `pyvtst h3.toml --jobs 4` does the same, and `--no-wait`
 submits the scheduler jobs and stops.
 

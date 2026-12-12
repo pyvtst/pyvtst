@@ -1,7 +1,7 @@
 # Clusters and batch schedulers
 
 On a cluster, Gaussian and ORCA usually run as jobs of a batch scheduler.
-PyVTST can send each Gaussian or ORCA job to HTCondor or Slurm, and it can run
+PyVTST can send each Gaussian or ORCA job to HTCondor, and it can run
 independent jobs at the same time. This page tells you how.
 
 ## Two ways to use a cluster
@@ -80,36 +80,24 @@ rxn = Reaction([h2, h], h3_guess, engine, optimizer=optimizer, store="h3.h5", jo
 result = rxn.rates([300, 500, 1000], theory="cvt", tunneling="sct")
 ```
 
-`SlurmRunner` has the same arguments, and `partition`, `account` and `qos`
-in place of `requirements` and `transfer_files`.
-
-```{warning}
-The Slurm runner follows the Slurm documentation and is tested only with
-fake Slurm commands. It is not yet checked on a real Slurm cluster. Please
-report your results.
-```
-
 ### Runner arguments
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `setup` | `()` | Shell lines that each job runs before Gaussian or ORCA, for example `module load gaussian/16` |
-| `extra` | `()` | Lines added to the submit description (HTCondor) or to the batch script after the `#SBATCH` lines (Slurm), as given |
+| `extra` | `()` | Lines added to the submit description, as given |
 | `memory_mb` | `None` | The memory request in MB; see below |
 | `queue_timeout` | `None` | Seconds that a job can wait for its start; a job that waits longer is removed and the call fails |
 | `poll_interval` | 30 | Seconds between two status queries |
 | `wait` | `True` | `False` submits the jobs and stops; see [No-wait mode](#no-wait-mode) |
-| `requirements` | `None` | HTCondor only: a `requirements` expression |
-| `transfer_files` | `True` | HTCondor only: let HTCondor copy the job files; `False` needs a shared file system |
-| `partition`, `account`, `qos` | `None` | Slurm only: `--partition`, `--account` and `--qos` |
+| `requirements` | `None` | A `requirements` expression |
+| `transfer_files` | `True` | Let HTCondor copy the job files; `False` needs a shared file system |
 
 ### Resource requests
 
 Each job asks for:
 
-- **CPU cores:** the `nprocs` of the engine or optimizer. A Gaussian job asks
-  Slurm for one task with `nprocs` CPUs. An ORCA job asks for `nprocs` tasks
-  with one CPU each, because ORCA starts its processes with `mpirun`.
+- **CPU cores:** the `nprocs` of the engine or optimizer.
 - **Memory:** `memory_mb` of the runner when you set it. Otherwise 1.25 times
   the program memory: Gaussian's `memory` (`"4GB"` gives 5120 MB), or ORCA's
   `maxcore` times `nprocs`. The extra 25 % is for the program itself, because
@@ -231,8 +219,6 @@ and the reason:
   removes it, and the error gives the hold reason;
 - a job that did not start within `queue_timeout`;
 - a job stopped at its time limit;
-- a Slurm job with the state `OUT_OF_MEMORY`, `NODE_FAIL`, `PREEMPTED`,
-  `BOOT_FAIL` or `DEADLINE`;
 - a job that someone removed or cancelled.
 
 A failed job does not stop the other jobs of the run. The errors of the

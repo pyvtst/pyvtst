@@ -275,9 +275,8 @@ cache keys. PyVTST is tested with ORCA 6.0.1.
 
 Each Gaussian or ORCA job goes through a runner. The default runner,
 `LocalRunner`, runs the job as a local process, as described above. To send
-the jobs to a batch scheduler, give `runner=HTCondorRunner(...)` or
-`runner=SlurmRunner(...)` from `pyvtst.programs` to the engine and to the
-optimizer:
+the jobs to a batch scheduler, give `runner=HTCondorRunner(...)` from
+`pyvtst.programs` to the engine and to the optimizer:
 
 ```python
 # Needs an HTCondor pool; not run in the tests.

@@ -2,6 +2,7 @@
 
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,9 @@ from pyvtst.engines import GaussianEngine
 from pyvtst.inputfile import DEFAULT_REGISTRY
 from pyvtst.inputfile.registry import AdapterEntry
 from pyvtst.ports import EngineError, JobsPendingError
-from pyvtst.programs import HTCondorRunner, SlurmRunner, scheduler
+from pyvtst.programs import HTCondorRunner, scheduler
 from pyvtst.programs.htcondor import parse_history, parse_queue, parse_terse
 from pyvtst.programs.runners import (
-    Command,
-    Job,
-    Resources,
     note_job,
     rejects_failed_jobs,
 )
@@ -25,12 +23,6 @@ from pyvtst.programs.scheduler import (
     read_status,
     update_record,
     write_record,
-)
-from pyvtst.programs.slurm import (
-    parse_parsable,
-    parse_sacct,
-    parse_squeue,
-    slurm_state,
 )
 from tests.fakes.scheduler import MODE_VARIABLE, record_of
 
@@ -51,9 +43,8 @@ def done(stdout="", returncode=0, stderr=""):
 # --- registry --------------------------------------------------------------------
 
 
-def test_registry_builds_both_runners(fake_htcondor, fake_slurm):
+def test_registry_builds_the_runner(fake_htcondor):
     assert isinstance(DEFAULT_REGISTRY.schedulers["htcondor"].build({}), HTCondorRunner)
-    assert isinstance(DEFAULT_REGISTRY.schedulers["slurm"].build({}), SlurmRunner)
 
 
 def test_registry_with_scheduler():
@@ -78,12 +69,15 @@ def test_rejected_submission(fake_gaussian, fake_htcondor, tmp_path, monkeypatch
     assert record_of(directory)["state"] == "failed"
 
 
-def test_rejected_slurm_submission(fake_gaussian, fake_slurm, tmp_path, monkeypatch):
-    monkeypatch.setenv(MODE_VARIABLE, "reject")
-    runner = SlurmRunner(poll_interval=0.05)
-    engine = GaussianEngine("HF", "STO-3G", workdir=tmp_path / "jobs", runner=runner)
-    with pytest.raises(EngineError, match="sbatch failed"):
-        engine.energy(H2)
+def test_ended_job_waits_for_its_status_file(fake_htcondor, tmp_path, monkeypatch):
+    runner = htcondor()
+    runner.status_grace = 60.0
+    monkeypatch.setattr(runner, "_query", lambda ids: {"1": State("done")})
+    watch = scheduler._Watch("1", tmp_path, time.time())
+    for _ in range(2):
+        runner._poll([watch])
+    assert watch.ended_since is not None
+    assert not watch.done.is_set()
 
 
 def test_htcondor_queries(fake_htcondor, monkeypatch):
@@ -154,55 +148,6 @@ def test_parse_history():
     assert states["3"].timed_out
 
 
-# --- Slurm commands and output --------------------------------------------------------
-
-
-def test_slurm_queries(fake_slurm, monkeypatch):
-    runner = SlurmRunner(poll_interval=0.05)
-    calls = []
-
-    def command(args, cwd=None):
-        calls.append(args[0])
-        return done("1|RUNNING|None\n") if args[0] == "squeue" else done("", 1)
-
-    monkeypatch.setattr(runner, "_command", command)
-    assert runner._query([]) == {}
-    runner._remove([])
-    assert runner._query(["1", "2"]) == {"1": State("running", "RUNNING")}
-    assert calls == ["squeue", "sacct"]
-
-
-def test_slurm_job_without_memory_request(fake_slurm, tmp_path):
-    runner = SlurmRunner()
-    job = Job(tmp_path, "x", (Command(("true",)),), Resources(memory_mb=None))
-    assert not any("--mem" in line for line in runner._prologue(job))
-
-
-@pytest.mark.parametrize(
-    ("state", "expected"),
-    [
-        ("", State("running", "")),
-        ("SOMETHING_NEW", State("running", "SOMETHING_NEW")),
-        ("COMPLETED+", State("done", "COMPLETED")),
-    ],
-)
-def test_other_slurm_states(state, expected):
-    assert slurm_state(state) == expected
-
-
-def test_parsable_output_after_a_message():
-    assert parse_parsable("sbatch: note\n123;cluster\n") == "123"
-
-
-def test_slurm_parsers_skip_other_lines():
-    assert parse_squeue("header\n7|PENDING|Priority\n") == {
-        "7": State("queued", "PENDING")
-    }
-    assert parse_sacct("7.batch|COMPLETED|0:0\n7|COMPLETED|0:0\n") == {
-        "7": State("done", "COMPLETED")
-    }
-
-
 # --- the shared base ------------------------------------------------------------------
 
 
@@ -252,7 +197,7 @@ def test_records_that_are_not_used(fake_gaussian, fake_htcondor, tmp_path, monke
     (job.directory / "pyvtst-status").write_text("0 1\n")
     other = tmp_path / "jobs" / "0099-other"
     other.mkdir()
-    write_record(other, {**record, "scheduler": "slurm"})
+    write_record(other, {**record, "scheduler": "other"})
     unknown = tmp_path / "jobs" / "0098-unknown"
     unknown.mkdir()
     write_record(unknown, {**record, "fingerprint": 7})

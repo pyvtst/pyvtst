@@ -296,12 +296,6 @@ def _build_htcondor(options: Mapping[str, Any]) -> Any:
     return HTCondorRunner(**options)
 
 
-def _build_slurm(options: Mapping[str, Any]) -> Any:
-    from pyvtst.programs.slurm import SlurmRunner  # noqa: PLC0415
-
-    return SlurmRunner(**options)
-
-
 # Options that every scheduler runner accepts.
 SCHEDULER_FIELDS = (
     Field("setup", "list", default=()),
@@ -323,18 +317,6 @@ def _htcondor_entry() -> AdapterEntry:
     )
 
 
-def _slurm_entry() -> AdapterEntry:
-    return AdapterEntry(
-        fields=(
-            *SCHEDULER_FIELDS,
-            Field("partition", "str", default=None),
-            Field("account", "str", default=None),
-            Field("qos", "str", default=None),
-        ),
-        build=_build_slurm,
-    )
-
-
 DEFAULT_REGISTRY = Registry(
     engines={
         "gaussian": _gaussian_engine_entry(),
@@ -348,9 +330,8 @@ DEFAULT_REGISTRY = Registry(
     },
     schedulers={
         "htcondor": _htcondor_entry(),
-        "slurm": _slurm_entry(),
     },
 )
 """The built-in adapters: engines ``"gaussian"``, ``"orca"`` and ``"pyscf"``,
-optimizers ``"gaussian"``, ``"geometric"`` and ``"orca"``, and schedulers
-``"htcondor"`` and ``"slurm"``."""
+optimizers ``"gaussian"``, ``"geometric"`` and ``"orca"``, and scheduler
+``"htcondor"``."""

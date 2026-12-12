@@ -34,7 +34,7 @@ def load_errors(write, text):
 
 
 def submissions(fake):
-    return len(fake.calls("condor_submit")) + len(fake.calls("sbatch"))
+    return len(fake.calls("condor_submit"))
 
 
 # --- loading -------------------------------------------------------------------------
@@ -60,13 +60,13 @@ def test_no_scheduler_by_default(write):
 
 
 def test_scheduler_without_a_program_adapter(write):
-    errors = load_errors(write, PYSCF_INPUT + '\n[scheduler]\ntype = "slurm"\n')
+    errors = load_errors(write, PYSCF_INPUT + '\n[scheduler]\ntype = "htcondor"\n')
     assert len(errors) == 1
     assert "scheduler.type" in errors[0]
     assert "Gaussian or ORCA" in errors[0]
 
 
-def test_option_of_the_other_scheduler(write):
+def test_unknown_scheduler_option(write):
     errors = load_errors(
         write, with_scheduler('\n[scheduler]\ntype = "htcondor"\npartition = "short"\n')
     )
@@ -80,14 +80,7 @@ def test_unknown_scheduler(write):
     errors = load_errors(write, with_scheduler('\n[scheduler]\ntype = "pbs"\n'))
     assert len(errors) == 1
     assert "scheduler.type" in errors[0]
-    assert "'htcondor', 'slurm'" in errors[0]
-
-
-def test_slurm_options(write):
-    text = '\n[scheduler]\ntype = "slurm"\npartition = "short"\nqos = "normal"\n'
-    spec = load(write(with_scheduler(text)))
-    assert spec.scheduler is not None
-    assert spec.scheduler.kwargs["partition"] == "short"
+    assert "'htcondor'" in errors[0]
 
 
 # --- runs ----------------------------------------------------------------------------
