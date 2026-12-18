@@ -144,6 +144,16 @@ def worker(identifier: str) -> None:
     if job is None or job.get("status") != "running":
         return
     directory = Path(job["dir"])
+    command = job.get("command")
+    if command is not None:
+        # The local universe: the command runs on the access point, in the
+        # initial directory, with the environment of the submitter.
+        out_path = directory / job.get("stdout", "fake.out")
+        err_path = directory / (job.get("stderr") or "fake.err")
+        with open(out_path, "w") as out, open(err_path, "w") as err:
+            code = subprocess.call(command, cwd=directory, stdout=out, stderr=err)
+        change(identifier, lambda j: finish(j, code))
+        return
     if job.get("transfer"):
         run_dir = state_dir() / "execute" / identifier
         run_dir.mkdir(parents=True)
@@ -160,12 +170,13 @@ def worker(identifier: str) -> None:
             if path.is_file() and path.name not in sent:
                 shutil.copy2(path, directory / path.name)
 
-    def end(j: Job) -> None:
-        if j.get("status") == "running":
-            j["status"] = "completed"
-            j["exit_code"] = code
+    change(identifier, lambda j: finish(j, code))
 
-    change(identifier, end)
+
+def finish(j: Job, code: int) -> None:
+    if j.get("status") == "running":
+        j["status"] = "completed"
+        j["exit_code"] = code
 
 
 def stop(identifier: str, reason: str) -> None:
@@ -174,8 +185,10 @@ def stop(identifier: str, reason: str) -> None:
     def remove(j: Job) -> None:
         pid = j.get("pid")
         if pid and j.get("status") == "running":
+            # HTCondor sends SIGTERM to a local-universe job first.
+            kill = signal.SIGTERM if j.get("command") else signal.SIGKILL
             with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(int(pid), signal.SIGKILL)
+                os.killpg(int(pid), kill)
         j["status"] = "removed"
         j["remove_reason"] = reason
         j.pop("hold_reason", None)

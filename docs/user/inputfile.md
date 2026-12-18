@@ -64,6 +64,7 @@ pyvtst h3.toml -o runs/h3-b3lyp.out
 python -m pyvtst h3.toml # the same
 pyvtst h3.toml --jobs 4  # at most 4 engine and optimizer calls at the same time
 pyvtst h3.toml --no-wait # submit the scheduler jobs, stop with exit code 3
+pyvtst submit h3.toml    # send the driver itself to HTCondor, see Clusters
 ```
 
 All `[[rates]]` jobs share one `Reaction`: the stationary points and the path
@@ -327,6 +328,7 @@ file, for example `c6h6_oh_addition_mep.xyz`.
 | 2 | The input could not be loaded; nothing was computed and no report written |
 | 3 | Scheduler jobs are pending after `--no-wait`; the report lists them. Run the same command again later |
 | 130 | Interrupted with Ctrl-C; the report has what finished |
+| 143 | Stopped by SIGTERM (for example `condor_rm` of a driver job); the report has what finished |
 
 ## From Python
 

@@ -14,7 +14,7 @@ from pyvtst.core.molecule import Molecule
 from pyvtst.core.rates import path_degeneracy
 from pyvtst.core.stationary import StationaryPoint
 from pyvtst.core.units import HARTREE_TO_KCAL_PER_MOL
-from pyvtst.inputfile.build import ChannelFits, RunLog
+from pyvtst.inputfile.build import ChannelFits, RunLog, Terminated
 from pyvtst.inputfile.registry import DEFAULT_REGISTRY, Registry
 from pyvtst.inputfile.schema import AdapterSpec, InputSpec, MEPSpec
 from pyvtst.ports.errors import JobsPendingError
@@ -133,6 +133,8 @@ def render(
     exc = log.exception
     if exc is None:
         out.append("pyvtst finished normally")
+    elif isinstance(exc, Terminated):
+        out.append("pyvtst stopped with an error: terminated by SIGTERM")
     elif isinstance(exc, KeyboardInterrupt):
         out.append("pyvtst stopped with an error: interrupted")
     elif isinstance(exc, JobsPendingError):

@@ -149,7 +149,7 @@ class SchedulerRunner(ABC):
         if not isinstance(wait, bool):
             raise ValueError(f"wait: must be True or False, got {wait!r}")
         self.wait = wait
-        self._paths = {command: _locate(command) for command in self.commands}
+        self._paths = {command: locate(command) for command in self.commands}
         self._lock = threading.Lock()
         self._watches: dict[int, _Watch] = {}
         self._wake = threading.Condition(self._lock)
@@ -586,7 +586,12 @@ def read_status(directory: Path) -> list[int | None] | None:
     return [statuses[i] for i in sorted(statuses)]
 
 
-def _locate(command: str) -> str:
+def locate(command: str) -> str:
+    """The path of a scheduler command on ``PATH``.
+
+    Raises:
+        FileNotFoundError: The command is not on ``PATH``.
+    """
     found = shutil.which(command)
     if found is None:
         raise FileNotFoundError(

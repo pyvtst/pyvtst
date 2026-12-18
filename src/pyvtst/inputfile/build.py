@@ -30,6 +30,14 @@ class ChannelFits:
     channels: MultiArrheniusFit | str | None
 
 
+class Terminated(KeyboardInterrupt):
+    """The run stopped because the process got SIGTERM.
+
+    It is a :class:`KeyboardInterrupt`, so every interrupt path (the
+    cancellation of scheduler jobs) also handles it.
+    """
+
+
 @dataclass
 class RunLog:
     """What a run produced, filled in as each step finishes.
