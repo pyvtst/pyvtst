@@ -14,6 +14,8 @@ import signal
 import subprocess  # nosec B404
 import sys
 import tempfile
+import time
+import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO
@@ -219,12 +221,45 @@ def job_directory(
     afterwards. With it: a new ``<number>-<name>`` subdirectory, kept.
     """
     if workdir is None:
-        with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
-            yield Path(tmp)
+        tmp = Path(tempfile.mkdtemp(prefix=prefix))
+        try:
+            yield tmp
+        finally:
+            remove_directory(tmp)
         return
     root = Path(workdir).absolute()
     root.mkdir(parents=True, exist_ok=True)
     yield numbered_directory(root, name)
+
+
+# Seconds that remove_directory tries again while a process holds a file.
+REMOVE_SECONDS = 5.0
+REMOVE_PAUSE = 0.1
+
+
+def remove_directory(path: Path) -> None:
+    """Remove ``path`` and its contents.
+
+    On Windows, a process that ``taskkill`` stopped can keep its files open
+    for a short time, and a file that is open cannot be removed. Thus the
+    removal is tried again for up to ``REMOVE_SECONDS``. After that, the
+    directory stays, with a warning, so that the error of the job is not
+    replaced by an error of the cleanup.
+    """
+    deadline = time.monotonic() + REMOVE_SECONDS
+    while True:
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError as exc:
+            if time.monotonic() >= deadline:
+                warnings.warn(
+                    f"cannot remove the job directory {path}: {exc}", stacklevel=2
+                )
+                return
+            time.sleep(REMOVE_PAUSE)
 
 
 _NUMBERED = re.compile(r"(\d+)-")
