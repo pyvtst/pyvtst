@@ -10,6 +10,7 @@ from pyvtst.engines import CachedEngine, GaussianEngine, OrcaEngine
 from pyvtst.optimizers import GaussianOptimizer
 from pyvtst.ports import EngineError, JobsPendingError
 from pyvtst.programs import HTCondorRunner
+from pyvtst.programs.htcondor import condor_arguments, driver_description
 from pyvtst.programs.runners import Command, Job, Resources
 from pyvtst.programs.scheduler import RECORD_NAME
 from pyvtst.stores import MemoryStore
@@ -376,3 +377,24 @@ def test_cached_engine_stores_the_result(fake_gaussian, fake_htcondor, tmp_path)
     first = engine.energy(h2())
     assert engine.energy(h2()) == first
     assert len(fake_htcondor.calls("condor_submit")) == 1
+
+
+def test_condor_arguments_quote_spaces_and_quotes():
+    assert condor_arguments(["-m", "a b", "it's", ""]) == "\"'-m' 'a b' 'it''s' ''\""
+    assert condor_arguments(['say "x"']) == '"\'say ""x""\'"'
+
+
+def test_driver_description_lines():
+    text = driver_description(
+        Path("/venv/bin/python"), ["-m", "pyvtst", "/c/h3.toml"], Path("/c"), "h3"
+    )
+    lines = text.splitlines()
+    assert lines[0] == "universe = local"
+    assert "executable = /venv/bin/python" in lines
+    assert "arguments = \"'-m' 'pyvtst' '/c/h3.toml'\"" in lines
+    assert "initialdir = /c" in lines
+    assert "getenv = true" in lines
+    assert "output = h3-driver.stdout" in lines
+    assert "error = h3-driver.stderr" in lines
+    assert "log = h3-driver.log" in lines
+    assert lines[-1] == "queue"

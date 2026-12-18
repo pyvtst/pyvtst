@@ -7,6 +7,7 @@ The runner calls ``condor_submit``, ``condor_q``, ``condor_history`` and
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
 from pyvtst.ports.errors import EngineError
 from pyvtst.programs.runners import Job
@@ -173,6 +174,40 @@ def submit_description(runner: HTCondorRunner, job: Job) -> str:
         lines.append(f"requirements = {runner.requirements}")
     lines.extend(runner.extra)
     lines.append("queue")
+    return "\n".join(lines) + "\n"
+
+
+def condor_arguments(args: Sequence[str]) -> str:
+    """The value of a submit ``arguments`` line, in the HTCondor syntax.
+
+    The value is in double quotes, each argument is in single quotes, and a
+    quote inside an argument is written two times.
+    """
+    quoted = ("'" + a.replace("'", "''").replace('"', '""') + "'" for a in args)
+    return '"' + " ".join(quoted) + '"'
+
+
+def driver_description(
+    executable: Path, arguments: Sequence[str], directory: Path, stem: str
+) -> str:
+    """The submit description of a pyvtst driver job.
+
+    The job uses the local universe, so it runs on the access point and calls
+    the HTCondor commands there. ``getenv`` gives it the environment of the
+    user. The output files are ``<stem>-driver.stdout``, ``.stderr`` and
+    ``.log`` in ``directory``.
+    """
+    lines = [
+        "universe = local",
+        f"executable = {executable}",
+        f"arguments = {condor_arguments(arguments)}",
+        f"initialdir = {directory}",
+        "getenv = true",
+        f"output = {stem}-driver.stdout",
+        f"error = {stem}-driver.stderr",
+        f"log = {stem}-driver.log",
+        "queue",
+    ]
     return "\n".join(lines) + "\n"
 
 
