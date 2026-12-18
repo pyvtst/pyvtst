@@ -390,9 +390,10 @@ def test_driver_description_lines():
     )
     lines = text.splitlines()
     assert lines[0] == "universe = local"
-    assert "executable = /venv/bin/python" in lines
+    # Path() gives the separator of the platform, as the description does.
+    assert f"executable = {Path('/venv/bin/python')}" in lines
     assert "arguments = \"'-m' 'pyvtst' '/c/h3.toml'\"" in lines
-    assert "initialdir = /c" in lines
+    assert f"initialdir = {Path('/c')}" in lines
     assert "getenv = true" in lines
     assert "output = h3-driver.stdout" in lines
     assert "error = h3-driver.stderr" in lines

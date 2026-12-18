@@ -58,6 +58,36 @@ def test_ctrl_c_is_not_terminated(write):
     assert not isinstance(_execute_with_sigterm(lambda: log).exception, Terminated)
 
 
+def test_no_handler_outside_the_main_thread(write):
+    before = signal.getsignal(signal.SIGTERM)
+    log = empty_log(write)
+    seen = []
+
+    def call():
+        seen.append(signal.getsignal(signal.SIGTERM))
+        return log
+
+    thread = threading.Thread(target=lambda: _execute_with_sigterm(call))
+    thread.start()
+    thread.join()
+    assert seen == [before]
+
+
+def test_terminated_run_gives_exit_code_143(write, tmp_path, monkeypatch, capsys):
+    path = write(GAUSSIAN_INPUT)
+
+    def terminated(spec, registry, *, jobs, wait):
+        log = RunLog(spec, registry, datetime.now().astimezone())
+        log.exception = Terminated()
+        return log
+
+    monkeypatch.setattr("pyvtst.inputfile.cli.execute", terminated)
+    assert main([str(path)]) == 143
+    assert "terminated by SIGTERM" in capsys.readouterr().err
+    report = (tmp_path / "h3.out").read_text()
+    assert report.splitlines()[-1].endswith("terminated by SIGTERM")
+
+
 @posix
 def test_sigterm_cancels_the_jobs_and_a_new_run_submits_again(
     write, fake_gaussian, fake_htcondor, monkeypatch, tmp_path

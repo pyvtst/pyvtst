@@ -1,6 +1,7 @@
 """``pyvtst submit``: the driver job, with a fake HTCondor."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -123,6 +124,17 @@ def test_geometric_optimizer_is_accepted(write):
     assert check_input(spec, DEFAULT_REGISTRY) == []
 
 
+def test_other_scheduler_is_refused(write):
+    registry = DEFAULT_REGISTRY.with_scheduler(
+        "other", DEFAULT_REGISTRY.schedulers["htcondor"]
+    )
+    text = with_scheduler().replace('type = "HTCondor"', 'type = "other"')
+    spec = load(write(text), registry)
+    (error,) = check_input(spec, registry)
+    assert error.startswith("scheduler.type")
+    assert '"other"' in error
+
+
 # --- one driver for each input ----------------------------------------------------
 
 
@@ -154,6 +166,16 @@ def test_failed_status_query(write, fake_htcondor, idle, tmp_path, capsys):
     (tmp_path / "h3-driver.json").write_text("not json")
     assert run_submit(path) == 1
     assert "driver record" in capsys.readouterr().err
+    assert fake_htcondor.calls("condor_submit") == []
+
+
+def test_failed_condor_q(write, fake_htcondor, tmp_path, monkeypatch, capsys):
+    path = write(with_scheduler())
+    (tmp_path / "h3-driver.json").write_text(json.dumps({"cluster": "7"}))
+    failed = subprocess.CompletedProcess([], 1, stdout="", stderr="schedd down")
+    monkeypatch.setattr("pyvtst.inputfile.submit._query", lambda identifier: failed)
+    assert run_submit(path) == 1
+    assert "condor_q failed: schedd down" in capsys.readouterr().err
     assert fake_htcondor.calls("condor_submit") == []
 
 
