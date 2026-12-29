@@ -182,7 +182,9 @@ four RRHO factors as for
 [TST](tst.md#3-partition-functions), with the geometry at $s$ for the
 translation and rotation and its generalized frequencies for the vibration.
 $V_a^G(s)$ is the point's electronic energy plus its generalized ZPE, minus
-the reactants' energies and ZPEs. Two choices keep CVT consistent with TST:
+the reactants' energies and ZPEs. Each of them includes the lowest
+[electronic level](molecules.md#electronic-levels) of its species; the levels of
+the transition state apply at every $s$. Two choices keep CVT consistent with TST:
 
 - The symmetry number and the optical isomers are the transition state's
   at every $s$, so the reaction-path degeneracy does not change along the

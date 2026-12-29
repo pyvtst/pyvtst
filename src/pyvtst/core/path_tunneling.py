@@ -21,7 +21,7 @@ import itertools
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -32,7 +32,7 @@ from pyvtst.core.mep import ReactionPath
 from pyvtst.core.partition import temperatures
 from pyvtst.core.rates import (
     path_end_name,
-    point_zpe,
+    point_energy,
     usable_points,
     widen_hint,
     zpe_energy,
@@ -164,14 +164,7 @@ def path_tunneling(
             f"frequencies, got {len(usable)}"
         )
     s = np.array(path.s[usable])
-    v = np.array(
-        [
-            float(path.energies[i])
-            + point_zpe(cast(FloatArray, path.frequencies[i]))
-            - reference
-            for i in usable
-        ]
-    )
+    v = np.array([point_energy(path, i) - reference for i in usable])
     if ref is not None and (np.any(ref < s[0]) or np.any(ref > s[-1])):
         raise ValueError(
             f"s_ref: must lie within the usable points, [{s[0]:+.4f}, "
@@ -186,12 +179,24 @@ def path_tunneling(
     e0 = max(e_asym, float(v[0]), float(v[-1]))
     if e0 > e_asym:
         first = v[0] >= v[-1]
+        grounds = [
+            sum(sp.molecule.ground_level for sp in side)
+            for side in (reactants, products)
+            if side is not None
+        ]
+        fixed = path.molecules[path.ts_index].ground_level - min(grounds)
+        levels_hint = (
+            "; the path keeps the electronic levels of the transition state, so "
+            f"up to {fixed * _KCAL:.2f} kcal/mol of this gap stays at any s range"
+            if fixed > 0
+            else ""
+        )
         warnings.warn(
             f"tunneling: the path ends at V_a^G = {e0 * _KCAL:.2f} kcal/mol on "
             f"the {path_end_name(path, first)} (s = {s[0 if first else -1]:+.4f} "
             f"bohr), {(e0 - e_asym) * _KCAL:.2f} kcal/mol above the lowest "
             "zero-point level; E0 is raised to it, so kappa is underestimated "
-            f"at low temperature; {widen_hint(path, first)}",
+            f"at low temperature; {widen_hint(path, first)}{levels_hint}",
             stacklevel=3,
         )
     if profile.top_index in (0, s.size - 1):

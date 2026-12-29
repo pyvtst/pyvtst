@@ -19,7 +19,12 @@ from scipy import constants as sc
 
 from pyvtst.core.molecule import Molecule
 from pyvtst.core.stationary import StationaryPoint
-from pyvtst.core.units import AMU_TO_KG, BOHR_TO_M, BOLTZMANN_AU
+from pyvtst.core.units import (
+    AMU_TO_KG,
+    BOHR_TO_M,
+    BOLTZMANN_AU,
+    CM1_TO_HARTREE,
+)
 from pyvtst.core.vib import is_linear, principal_axes
 
 FloatArray = npt.NDArray[np.float64]
@@ -105,13 +110,32 @@ def q_vib(frequencies: npt.ArrayLike, T: npt.ArrayLike) -> FloatArray:
 
 
 def ln_q_elec(mol: Molecule, T: npt.ArrayLike) -> FloatArray:
-    """ln of the electronic partition function: the spin multiplicity."""
-    return np.full_like(temperatures(T), np.log(mol.mult))
+    """ln of the electronic partition function Σ g_i exp(-h c (ε_i - ε_0)/k_B T).
+
+    The sum is over the molecule's electronic levels and starts at the lowest
+    one, ε_0. Without given levels it is the spin multiplicity.
+    """
+    t = temperatures(T)
+    if mol.electronic_levels is None:
+        return np.full_like(t, np.log(mol.mult))
+    degeneracy, boltzmann, _ = _electronic_terms(mol, t)
+    return np.asarray(np.log(np.sum(degeneracy * boltzmann, axis=1)))
 
 
 def q_elec(mol: Molecule, T: npt.ArrayLike) -> FloatArray:
-    """Electronic partition function: the spin multiplicity (ground state only)."""
+    """Electronic partition function over the molecule's levels."""
     return np.exp(ln_q_elec(mol, T))
+
+
+def _electronic_terms(
+    mol: Molecule, t: FloatArray
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """g_i, exp(-x_i) with shape (len(T), n levels), and ε_i - ε_0 in cm⁻¹."""
+    degeneracy = np.array([g for g, _ in mol.effective_levels], dtype=np.float64)
+    energy = np.array([e for _, e in mol.effective_levels])
+    above = energy - energy[0]
+    x = _HC_OVER_K * 100.0 * above[None, :] / t[:, None]
+    return degeneracy, np.exp(-x), above
 
 
 def ln_q_total(sp: StationaryPoint, T: npt.ArrayLike) -> FloatArray:
@@ -137,7 +161,7 @@ class Thermo:
         T: Temperatures in kelvin.
         zpe: Zero-point energy in hartree.
         h_corr: Enthalpy relative to the electronic energy (ZPE included),
-            hartree.
+            hartree. It includes the mean energy of the electronic levels.
         s: Entropy in hartree/K.
         g_corr: Gibbs energy relative to the electronic energy, h_corr - T·s,
             hartree.
@@ -155,7 +179,8 @@ def thermo(sp: StationaryPoint, T: npt.ArrayLike) -> Thermo:
 
     The translational entropy uses the ideal-gas standard state p° = 1 bar
     (1e5 Pa), i.e. the volume V = k_B T / p°. Values are per molecule, in
-    hartree and hartree/K. A saddle point's imaginary mode is excluded.
+    hartree and hartree/K. A saddle point's imaginary mode is excluded. The
+    enthalpy and the entropy include the electronic levels of the molecule.
     """
     t = temperatures(T)
     mol = sp.molecule
@@ -184,8 +209,16 @@ def thermo(sp: StationaryPoint, T: npt.ArrayLike) -> Thermo:
         e_vib = np.zeros_like(t)
         s_vib = np.zeros_like(t)
 
-    s_elec = k * np.log(mol.mult)
-    h_corr = sp.zpe + e_trans + e_rot + e_vib + k * t
+    if mol.electronic_levels is None:
+        e_elec = np.zeros_like(t)
+        s_elec = k * ln_q_elec(mol, t)
+    else:
+        degeneracy, boltzmann, above = _electronic_terms(mol, t)
+        weights = degeneracy * boltzmann
+        excitation = weights @ above / np.sum(weights, axis=1) * CM1_TO_HARTREE
+        e_elec = mol.ground_level + excitation
+        s_elec = k * ln_q_elec(mol, t) + excitation / t
+    h_corr = sp.zpe + e_trans + e_rot + e_vib + e_elec + k * t
     s = s_trans + s_rot + s_vib + s_elec
     for a in (t, h_corr, s):
         a.flags.writeable = False

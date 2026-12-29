@@ -540,3 +540,57 @@ def test_channel_jobs_do_not_apply_during_rates():
     quiet_rates(out, T2, theory="tst")
     assert engine.most == 1
     assert out["h_end"]._jobs == 4
+
+
+# Electronic levels
+
+SPLIT = [(2, -70.0), (2, 70.0)]
+
+
+def split_h_atom():
+    return h_atom().replace(electronic_levels=SPLIT)
+
+
+def test_levels_in_one_channel_only():
+    first = channel("h", LEPSEngine(), reactants=(split_h_atom(), hd()))
+    second = channel("d", LEPSEngine())
+    match = r"'second'.*reactants.*'first'.*\(different electronic_levels\)"
+    with pytest.raises(ValueError, match=match):
+        two(first, second)
+
+
+def test_explicit_single_level_equals_no_levels():
+    explicit = h_atom().replace(electronic_levels=[(2, 0.0)])
+    first = channel("h", LEPSEngine(), reactants=(explicit, hd()))
+    assert two(first, channel("d", LEPSEngine())).names == ("first", "second")
+
+
+def test_different_levels_of_the_transition_states():
+    first = channel("h", LEPSEngine(), guess=ts("h").replace(electronic_levels=SPLIT))
+    assert two(first, channel("d", LEPSEngine())).names == ("first", "second")
+
+
+@pytest.mark.parametrize(
+    ("changes", "ratio"),
+    [
+        ({"electronic_levels": [(4, 0.0)]}, 2.0),
+        ({"symmetry_number": 2}, 0.5),
+        ({"optical_isomers": 2}, 2.0),
+    ],
+)
+def test_same_guess_keeps_its_own_molecule(changes, ratio):
+    engine, store = LEPSEngine(), MemoryStore()
+    # Channels share computed species only when jobs > 1.
+    sys_ = MultiChannelReaction(jobs=2)
+    sys_.add_channel("first", channel("h", engine, store))
+    guess = ts("h").replace(**changes)
+    sys_.add_channel("second", channel("h", engine, store, guess=guess))
+    with pytest.warns(UserWarning, match="same transition state"):
+        result = quiet_rates(sys_, T2, theory="tst")
+    for name, value in changes.items():
+        if name == "electronic_levels":
+            value = ((4, 0.0),)
+        assert getattr(sys_["second"].optimize().ts.molecule, name) == value
+    np.testing.assert_allclose(
+        result.channels["second"].k, ratio * result.channels["first"].k, rtol=1e-10
+    )

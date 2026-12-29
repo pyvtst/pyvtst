@@ -48,7 +48,9 @@ $$
 - \sum_\mathrm{R} \left(E_\mathrm{R} + \mathrm{ZPE}_\mathrm{R}\right),
 $$
 
-where $E$ are electronic energies and the sum runs over the reactants. The
+where $E$ are electronic energies and the sum runs over the reactants. For a
+species with [electronic levels](molecules.md#electronic-levels), PyVTST adds the
+energy of the lowest one, $\varepsilon_0$, to its ZPE-corrected energy. The
 transition state has one vibration fewer than a minimum of the same atoms: its motion along the
 reaction coordinate is not a vibration, so it has no zero-point energy.
 
@@ -144,7 +146,7 @@ harmonic-oscillator (RRHO) approximation:
 | Rotation, linear | $T/(\sigma\,\Theta)$ | $\Theta = h^2/(8\pi^2 I k_B)$ from the moment of inertia $I$ |
 | Rotation, non-linear | $\dfrac{\sqrt{\pi}}{\sigma}\left(\dfrac{T^3}{\Theta_A \Theta_B \Theta_C}\right)^{1/2}$ | From the three principal moments of inertia; 1 for an atom |
 | Vibration | $\prod_i \left(1 - e^{-hc\tilde\nu_i/k_B T}\right)^{-1}$ | Real frequencies only, counted from the zero-point level |
-| Electronic | $2S + 1$ | The spin multiplicity of the ground state |
+| Electronic | $\sum_i g_i\, e^{-hc(\varepsilon_i - \varepsilon_0)/k_B T}$ | Over the [electronic levels](molecules.md#electronic-levels); $2S + 1$ without given levels |
 
 Counting vibrations from the zero-point level is what moves the zero-point
 energies out of the partition functions and into $\Delta E_0^\ddagger$.
@@ -222,8 +224,9 @@ published H + H₂ surface.
   vibrations, not hindered rotors, which can misestimate their entropy.
 - **Rigid rotation.** Centrifugal distortion and rotation–vibration coupling
   are ignored.
-- **Ground electronic state.** Low-lying excited states and spin–orbit
-  splitting (for example in OH or Cl) are not included.
+- **Electronic levels.** pyvtst uses low-lying levels only when you give them.
+  Set [`electronic_levels`](molecules.md#electronic-levels) for species such as
+  F, Cl, Br, I, O, S, C, Si, B, Al, OH, SH, NO, CH and ClO.
 - **Chiral transition states.** Give a chiral transition state
   `optical_isomers=2`. Otherwise the rate constant comes out a factor of 2 too
   low, because the mirror image is a second path.

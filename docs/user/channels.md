@@ -226,6 +226,6 @@ outside these conditions:
   error.
 - Transition-state conformers that are not mirror images have different
   energies. Add each one as a separate channel.
-- pyvtst sets the electronic partition function equal to the spin
-  multiplicity. A low-lying excited state, such as the ²Π₁/₂ state of OH, is
-  not included.
+- A low-lying level, such as the ²Π₁/₂ level of OH, counts only when you give
+  [`electronic_levels`](molecules.md#electronic-levels). The reactants of all
+  channels must have the same levels.

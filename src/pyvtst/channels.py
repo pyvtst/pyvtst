@@ -446,7 +446,8 @@ def _check_shared(name: str, new: Reaction, first_name: str, first: Reaction) ->
     if not _reactants_match(new.reactants, first.reactants):
         fail(
             "reactants",
-            f"{_describe(new.reactants)} against {_describe(first.reactants)}",
+            f"{_describe(new.reactants)} against {_describe(first.reactants)}"
+            f"{_differing_fields(new.reactants, first.reactants)}",
         )
     if new.freq_scale != first.freq_scale:
         fail("frequency scale factor", f"{new.freq_scale} against {first.freq_scale}")
@@ -485,6 +486,7 @@ def _same_species(a: Molecule, b: Molecule) -> bool:
         and a.mult == b.mult
         and a.symmetry_number == b.symmetry_number
         and a.optical_isomers == b.optical_isomers
+        and a.effective_levels == b.effective_levels
         and np.array_equal(a.masses, b.masses)
     )
 
@@ -509,6 +511,33 @@ def _reactants_match(new: Sequence[Molecule], reference: Sequence[Molecule]) -> 
 
 def _describe(molecules: Sequence[Molecule]) -> str:
     return " + ".join(species_label(m) for m in molecules)
+
+
+def _differing_fields(new: Sequence[Molecule], reference: Sequence[Molecule]) -> str:
+    """The fields that differ between reactants of the same elements."""
+
+    def values(molecules: Sequence[Molecule], field: str) -> list[tuple[str, str]]:
+        return sorted(
+            (" ".join(m.symbols), str(np.array(getattr(m, field)).tolist()))
+            for m in molecules
+        )
+
+    if values(new, "symbols") != values(reference, "symbols"):
+        return ""
+    names = {
+        "charge": "charge",
+        "mult": "mult",
+        "symmetry_number": "symmetry_number",
+        "optical_isomers": "optical_isomers",
+        "effective_levels": "electronic_levels",
+        "masses": "masses",
+    }
+    differing = [
+        name
+        for field, name in names.items()
+        if values(new, field) != values(reference, field)
+    ]
+    return f" (different {', '.join(differing)})" if differing else ""
 
 
 def _points(rxn: Reaction) -> tuple[StationaryPoints, ...]:

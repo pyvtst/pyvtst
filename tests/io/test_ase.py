@@ -65,3 +65,10 @@ def test_round_trip():
 def test_symmetry_and_optical_isomers_passed_through():
     mol = from_ase(ase_molecule("H2O"), symmetry_number=2, optical_isomers=2)
     assert (mol.symmetry_number, mol.optical_isomers) == (2, 2)
+
+
+def test_electronic_levels_passed_through():
+    mol = from_ase(
+        ase_molecule("OH"), mult=2, electronic_levels=[(2, -70.0), (2, 70.0)]
+    )
+    assert mol.electronic_levels == ((2, -70.0), (2, 70.0))

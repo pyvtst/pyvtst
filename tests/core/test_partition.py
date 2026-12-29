@@ -107,6 +107,30 @@ def test_electronic_partition_function():
     np.testing.assert_array_equal(q_elec(doublet, T_GRID), 2.0)
 
 
+def atom(levels=None, mult=2):
+    return Molecule(
+        ["H"], [[0.0, 0.0, 0.0]], mult=mult, units="bohr", electronic_levels=levels
+    )
+
+
+def boltzmann_sum(levels, t):
+    kt = sc.k * t
+    return sum(g * np.exp(-sc.h * sc.c * e * 100.0 / kt) for g, e in levels)
+
+
+def test_electronic_partition_function_with_levels():
+    q = q_elec(atom([(2, -70.0), (2, 70.0)]), 300.0)[0]
+    expected = boltzmann_sum([(2, 0.0), (2, 140.0)], 300.0)
+    assert q == pytest.approx(expected, rel=1e-12)
+    assert q == pytest.approx(3.022, abs=1e-3)
+
+
+def test_limits_of_the_electronic_partition_function():
+    mol = atom([(4, 0.0), (2, 882.0)])
+    assert q_elec(mol, 1.0)[0] == pytest.approx(4.0, abs=1e-12)
+    assert q_elec(mol, 1e7)[0] == pytest.approx(6.0, rel=1e-3)
+
+
 # Temperatures
 
 
@@ -182,3 +206,36 @@ def test_thermo_of_an_atom_has_only_translation_and_spin():
 
 def test_thermo_documents_standard_state():
     assert "p° = 1 bar" in (thermo.__doc__ or "")
+
+
+def test_gibbs_energy_with_levels():
+    levels = [(4, -294.0), (2, 588.0)]
+    plain = StationaryPoint.from_frequencies(atom(), -0.5, [])
+    split = StationaryPoint.from_frequencies(atom(levels), -0.5, [])
+    difference = thermo(split, 300.0).g_corr - thermo(plain, 300.0).g_corr
+    expected = -sc.k * 300.0 * np.log(boltzmann_sum(levels, 300.0) / 2) / HARTREE_TO_J
+    assert difference[0] == pytest.approx(expected, rel=0.0, abs=1e-12)
+
+
+def test_enthalpy_with_levels_is_the_derivative_of_the_gibbs_energy():
+    levels = [(4, -294.0), (2, 588.0)]
+    split = StationaryPoint.from_frequencies(atom(levels), -0.5, [])
+    t, dt = 300.0, 1e-2
+    g = thermo(split, [t - dt, t + dt]).g_corr
+    result = thermo(split, t)
+    entropy = -(g[1] - g[0]) / (2 * dt)
+    assert result.s[0] == pytest.approx(entropy, rel=1e-8)
+    assert result.h_corr[0] == pytest.approx(
+        result.g_corr[0] + t * result.s[0], rel=1e-12
+    )
+
+
+def test_entropy_without_levels_is_unchanged():
+    plain = thermo(StationaryPoint.from_frequencies(atom(), -0.5, []), T_GRID)
+    singlet = thermo(
+        StationaryPoint.from_frequencies(atom(mult=2, levels=[(1, 0.0)]), -0.5, []),
+        T_GRID,
+    )
+    np.testing.assert_allclose(
+        plain.s - singlet.s, sc.k / HARTREE_TO_J * np.log(2.0), rtol=1e-10
+    )

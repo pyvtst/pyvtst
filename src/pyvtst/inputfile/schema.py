@@ -20,6 +20,7 @@ from typing import Any, cast
 from pyvtst.channels import NAME_RULE
 from pyvtst.core.arrhenius import MODELS, check_count
 from pyvtst.core.dual_level import check_points, check_range
+from pyvtst.core.electronic import ELECTRONIC_LEVELS, Levels, check_levels
 from pyvtst.core.internals import Internal, validate_internals
 from pyvtst.core.mep import COORDINATES, METHODS
 from pyvtst.core.molecule import Molecule
@@ -253,6 +254,7 @@ MOLECULE_FIELDS = (
     Field("symmetry_number", "int", default=1),
     Field("optical_isomers", "int", default=1),
     Field("masses", "floats"),
+    Field("electronic_levels", "any"),
     Field("xyz", "str"),
     Field("zmatrix", "str"),
     Field("file", "str"),
@@ -810,11 +812,31 @@ _MOLECULE_KEYS = {
     "symmetry_number": "symmetry_number",
     "optical_isomers": "optical_isomers",
     "masses": "masses",
+    "electronic_levels": "electronic_levels",
 }
 
 
 def _molecule(
     ctx: _Context, data: dict[str, Any], path: str, default_name: str | None = None
+) -> Molecule | None:
+    """:func:`_read_molecule`, with a check of a species name for the levels."""
+    mol = _read_molecule(ctx, data, path, default_name)
+    species = data.get("electronic_levels")
+    if mol is None or not isinstance(species, str):
+        return mol
+    elements = sorted(re.findall("[A-Z][a-z]?", species))
+    if elements == sorted(mol.symbols) and mol.charge == 0:
+        return mol
+    ctx.error(
+        _key(path, "electronic_levels"),
+        f"{species!r} gives the levels of neutral {species}, but the molecule has "
+        f"the atoms {' '.join(mol.symbols)} and charge {mol.charge}",
+    )
+    return None
+
+
+def _read_molecule(
+    ctx: _Context, data: dict[str, Any], path: str, default_name: str | None
 ) -> Molecule | None:
     """Build one molecule table's molecule; ``None`` after reporting errors.
 
@@ -833,6 +855,7 @@ def _molecule(
             "XYZ files are always in angstrom; "
             "'units' applies only to inline 'xyz' and 'zmatrix'",
         )
+    levels = _electronic_levels(ctx, values.get("electronic_levels"), path)
     if len(ctx.errors) > n_errors:
         return None
 
@@ -843,6 +866,7 @@ def _molecule(
         "mult": values["mult"],
         "symmetry_number": values["symmetry_number"],
         "optical_isomers": values["optical_isomers"],
+        "electronic_levels": levels,
     }
     if xyz is not None:
         source = _key(path, "xyz")
@@ -905,6 +929,27 @@ def _molecule(
     if not mol.name:
         mol = mol.replace(name=default_name or path)
     return mol
+
+
+def _electronic_levels(ctx: _Context, value: object, path: str) -> Levels | None:
+    """The levels of an array of pairs or a species name; ``None`` when absent
+    or after reporting an error.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value not in ELECTRONIC_LEVELS:
+            ctx.error(
+                _key(path, "electronic_levels"),
+                f"unknown species {value!r} "
+                f"(available: {', '.join(ELECTRONIC_LEVELS)})",
+            )
+        return ELECTRONIC_LEVELS.get(value)
+    try:
+        return check_levels(cast("list[list[Any]]", value))
+    except ValueError as exc:
+        ctx.keyed_error(path, exc, _MOLECULE_KEYS, fallback="electronic_levels")
+        return None
 
 
 def _mass_count(

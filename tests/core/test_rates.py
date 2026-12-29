@@ -9,7 +9,11 @@ from pyvtst.core.partition import ln_q_total
 from pyvtst.core.rates import optical_factor, tst_rate, zpe_energy
 from pyvtst.core.stationary import StationaryPoint, StationaryPointError
 from pyvtst.core.tunneling import eckart
-from pyvtst.core.units import BOLTZMANN_AU, KCAL_PER_MOL_TO_HARTREE
+from pyvtst.core.units import (
+    BOLTZMANN_AU,
+    CM1_TO_HARTREE,
+    KCAL_PER_MOL_TO_HARTREE,
+)
 from pyvtst.core.vib import normal_modes
 from tests.core.hessians import (
     H2_BOND,
@@ -361,3 +365,29 @@ def test_optical_factor_must_be_positive_and_finite(factor):
     r, ts = unimolecular_pair(ts_shift=0.02)
     with pytest.raises(ValueError, match="optical_factor"):
         tst_rate([r], ts, T_GRID, optical_factor=factor)
+
+
+# Electronic levels
+
+
+def with_levels(sp, levels):
+    mol = sp.molecule.replace(electronic_levels=levels)
+    return StationaryPoint.from_frequencies(mol, sp.energy, sp.frequencies)
+
+
+def test_levels_on_a_reactant_in_tst():
+    levels = [(4, -294.0), (2, 588.0)]
+    plain = tst_rate([h2(), h_atom()], h3_ts(), 300.0).k
+    split = tst_rate([h2(), with_levels(h_atom(), levels)], h3_ts(), 300.0).k
+    q = sum(g * np.exp(-sc.h * sc.c * e * 100.0 / (sc.k * 300.0)) for g, e in levels)
+    np.testing.assert_allclose(split, plain * 2.0 / q, rtol=1e-10)
+    assert split[0] / plain[0] == pytest.approx(0.121, abs=1e-3)
+
+
+def test_levels_raise_the_barrier():
+    levels = [(2, -70.0), (2, 70.0)]
+    plain = tst_rate([h2(), h_atom()], h3_ts(), 300.0).barrier_zpe
+    split = tst_rate([h2(), with_levels(h_atom(), levels)], h3_ts(), 300.0)
+    shift = split.barrier_zpe - plain
+    assert shift == pytest.approx(70.0 * CM1_TO_HARTREE, rel=1e-9)
+    assert shift / KCAL_PER_MOL_TO_HARTREE == pytest.approx(0.200, abs=1e-3)

@@ -13,6 +13,7 @@ from pyvtst import (
     fit_arrhenius,
 )
 from pyvtst.core.mep import generalized_zpe
+from pyvtst.core.partition import thermo
 from pyvtst.core.rates import tst_rate, zpe_energy
 from pyvtst.core.stationary import StationaryPointError
 from pyvtst.core.tunneling import eckart, wigner
@@ -21,7 +22,7 @@ from pyvtst.core.vib import curvilinear_generalized_modes, generalized_normal_mo
 from pyvtst.engines import CachedEngine
 from pyvtst.optimizers import GeometricOptimizer
 from pyvtst.ports import ConvergenceError, Engine, OptimizationResult
-from pyvtst.reaction import THEORIES
+from pyvtst.reaction import THEORIES, TUNNELING
 from pyvtst.stores import MemoryStore
 from tests.fakes.leps import R0, LEPSEngine, collinear_h3, saddle_distance
 
@@ -1515,3 +1516,102 @@ def test_changing_the_optical_isomers_is_free():
     mep_reaction(again, store=store, isomers=(1, 1, 2)).rates(300.0, theory="cvt")
     assert runs > 0
     assert sum(again.calls.values()) == 0
+
+
+# Electronic levels
+
+SPLIT = ((2, -70.0), (2, 70.0))
+
+
+def levels_reaction(
+    engine=None, store=None, h_levels=None, ts_levels=None, product_levels=None
+):
+    """H2 + H -> H + H2 on LEPS with exact stationary points."""
+    h2 = Molecule(
+        ["H", "H"], [[0.0, 0.0, 0.0], [1.8, 0.0, 0.0]], name="H2", units="bohr"
+    )
+    h = Molecule(
+        ["H"], [[0.0, 0.0, 0.0]], mult=2, electronic_levels=h_levels, units="bohr"
+    )
+    return Reaction(
+        [h2, h],
+        collinear_h3(1.6, 1.9).replace(electronic_levels=ts_levels),
+        LEPSEngine() if engine is None else engine,
+        products=[h.replace(electronic_levels=product_levels), h2],
+        optimizer=exact_optimizer(),
+        store=MemoryStore() if store is None else store,
+    )
+
+
+def test_levels_survive_an_optimization():
+    ts_levels = ((2, -100.0), (4, 300.0))
+    rxn = levels_reaction(h_levels=SPLIT, ts_levels=ts_levels)
+    points = rxn.optimize()
+    assert points.reactants[1].molecule.electronic_levels == SPLIT
+    assert points.ts.molecule.electronic_levels == ts_levels
+    with warnings.catch_warnings(action="ignore"):
+        path = rxn.compute_mep()
+    assert {mol.electronic_levels for mol in path.molecules} == {ts_levels}
+
+
+def test_changing_the_levels_is_free():
+    engine, store = CountingEngine(), MemoryStore()
+    with warnings.catch_warnings(action="ignore"):
+        plain = levels_reaction(engine, store).rates(300.0, theory="cvt")
+        calls = engine.calls["compute"]
+        split = levels_reaction(engine, store, h_levels=SPLIT).rates(
+            300.0, theory="cvt"
+        )
+    assert calls > 0
+    assert engine.calls["compute"] == calls
+    assert split.k[0] != plain.k[0]
+
+
+@pytest.mark.parametrize("tunneling", [None, *TUNNELING])
+@pytest.mark.parametrize("theory", THEORIES)
+def test_explicit_single_levels_change_nothing(theory, tunneling):
+    engine, store = LEPSEngine(), MemoryStore()
+    t = [300.0, 1000.0]
+    with warnings.catch_warnings(action="ignore"):
+        plain = levels_reaction(engine, store).rates(
+            t, theory=theory, tunneling=tunneling
+        )
+        explicit = levels_reaction(
+            engine, store, h_levels=[(2, 0.0)], ts_levels=[(2, 0.0)]
+        ).rates(t, theory=theory, tunneling=tunneling)
+    # Two equal runs with path tunneling can differ in the last digit.
+    np.testing.assert_allclose(explicit.k, plain.k, rtol=1e-13)
+
+
+@pytest.mark.parametrize("tunneling", [None, *TUNNELING])
+@pytest.mark.parametrize("theory", THEORIES)
+def test_rate_constants_with_levels_give_the_equilibrium_constant(theory, tunneling):
+    engine, store, t = LEPSEngine(), MemoryStore(), np.array([300.0, 1000.0])
+    a, b, ts = SPLIT, ((4, -294.0), (2, 588.0)), ((2, -30.0), (2, 200.0))
+    forward = levels_reaction(engine, store, a, ts, b)
+    reverse = levels_reaction(engine, store, b, ts, a)
+    with warnings.catch_warnings(action="ignore"):
+        k_f = forward.rates(t, theory=theory, tunneling=tunneling).k
+        k_r = reverse.rates(t, theory=theory, tunneling=tunneling).k
+
+    def gibbs(species):
+        return sum(sp.energy + thermo(sp, t).g_corr for sp in species)
+
+    points = forward.optimize()
+    delta = gibbs(points.products) - gibbs(points.reactants)
+    np.testing.assert_allclose(k_f / k_r, np.exp(-delta / (BOLTZMANN_AU * t)), 1e-8)
+
+
+def test_profile_of_a_computed_path_with_levels():
+    rxn = levels_reaction(h_levels=SPLIT, ts_levels=[(2, -30.0)])
+    with warnings.catch_warnings(action="ignore"):
+        result = rxn.rates(300.0, tunneling="zct").path_tunneling
+        path = rxn.compute_mep()
+    v_ag = path.v_ag[np.isin(path.s, result.s)]
+    np.testing.assert_allclose(v_ag, result.v_ag, rtol=0.0, atol=1e-12)
+
+
+def test_path_end_warning_names_the_gap_from_the_levels():
+    rxn = levels_reaction(h_levels=[(4, -294.0), (2, 588.0)])
+    with pytest.warns(UserWarning, match=r"up to 0\.84 kcal/mol of this gap stays"):
+        rxn.rates(300.0, tunneling="zct")

@@ -1203,6 +1203,10 @@ class Reaction:
             engine=self._engine_id,
             freq_scale=self._freq_scale,
             store=id(self.store),
+            # Not in the molecule key, but part of the shared point.
+            levels=str(guess.effective_levels),
+            symmetry_number=guess.symmetry_number,
+            optical_isomers=guess.optical_isomers,
         )
 
         def lookup() -> StationaryPoint | None:

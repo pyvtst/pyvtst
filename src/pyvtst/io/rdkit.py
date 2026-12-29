@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+from typing import Any
+
 import numpy as np
 import numpy.typing as npt
 
@@ -18,6 +21,7 @@ def from_smiles(
     symmetry_number: int = 1,
     optical_isomers: int = 1,
     name: str | None = None,
+    electronic_levels: Iterable[Sequence[Any]] | None = None,
 ) -> Molecule:
     """Generate a 3D starting geometry from SMILES. Needs ``pyvtst[rdkit]``.
 
@@ -88,4 +92,5 @@ def from_smiles(
         symmetry_number=symmetry_number,
         optical_isomers=optical_isomers,
         name=smiles if name is None else name,
+        electronic_levels=electronic_levels,
     )

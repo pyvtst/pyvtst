@@ -136,3 +136,8 @@ def test_references_at_the_same_position_report_the_line():
 def test_errors(text, match):
     with pytest.raises(ValueError, match=match):
         from_zmatrix(text)
+
+
+def test_electronic_levels_passed_through():
+    mol = from_zmatrix("O\nH 1 0.97", mult=2, electronic_levels=[(2, -70.0), (2, 70.0)])
+    assert mol.electronic_levels == ((2, -70.0), (2, 70.0))

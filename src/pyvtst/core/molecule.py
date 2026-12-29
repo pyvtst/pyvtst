@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import dataclasses
 import operator
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, SupportsIndex
 
 import numpy as np
 import numpy.typing as npt
 
+from pyvtst.core.electronic import Levels, check_levels
 from pyvtst.core.elements import canonical_symbol, element
-from pyvtst.core.units import BOHR_TO_ANGSTROM
+from pyvtst.core.units import BOHR_TO_ANGSTROM, CM1_TO_HARTREE
 
 LengthUnit = Literal["angstrom", "bohr"]
 
@@ -35,6 +36,10 @@ class Molecule:
             no rotation gives, and 1 otherwise. A rate constant gets the factor
             of the transition state over the reactants.
         name: Optional label.
+        electronic_levels: (degeneracy, energy in cm⁻¹) pairs, sorted by
+            energy, relative to the electronic energy of an engine, or ``None``
+            for one level with the spin multiplicity at energy 0. The frequency
+            scale factor does not apply to them.
 
     The constructor reads ``coords`` in ångström by default; pass
     ``units="bohr"`` for bohr input. It always stores bohr. Instances are
@@ -53,6 +58,7 @@ class Molecule:
     symmetry_number: int
     optical_isomers: int
     name: str
+    electronic_levels: Levels | None
 
     def __init__(
         self,
@@ -66,6 +72,7 @@ class Molecule:
         *,
         units: LengthUnit = "angstrom",
         optical_isomers: SupportsIndex = 1,
+        electronic_levels: Iterable[Sequence[Any]] | None = None,
     ) -> None:
         syms = _symbols(symbols)
         xyz = _coords(coords, len(syms), units)
@@ -79,6 +86,7 @@ class Molecule:
             raise ValueError(f"symmetry_number: must be >= 1, got {sigma}")
         if mirror not in (1, 2):
             raise ValueError(f"optical_isomers: must be 1 or 2, got {mirror}")
+        levels = None if electronic_levels is None else check_levels(electronic_levels)
 
         xyz.flags.writeable = False
         m.flags.writeable = False
@@ -90,6 +98,7 @@ class Molecule:
         object.__setattr__(self, "symmetry_number", sigma)
         object.__setattr__(self, "optical_isomers", mirror)
         object.__setattr__(self, "name", str(name))
+        object.__setattr__(self, "electronic_levels", levels)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Molecule):
@@ -103,6 +112,7 @@ class Molecule:
             and self.symmetry_number == other.symmetry_number
             and self.optical_isomers == other.optical_isomers
             and self.name == other.name
+            and self.electronic_levels == other.electronic_levels
         )
 
     __hash__ = None  # type: ignore[assignment]
@@ -134,6 +144,18 @@ class Molecule:
 
     def __replace__(self, **changes: Any) -> Molecule:
         return self.replace(**changes)
+
+    @property
+    def effective_levels(self) -> Levels:
+        """The electronic levels in use: the given ones, or (mult, 0)."""
+        if self.electronic_levels is None:
+            return ((self.mult, 0.0),)
+        return self.electronic_levels
+
+    @property
+    def ground_level(self) -> float:
+        """Energy of the lowest electronic level, in hartree."""
+        return self.effective_levels[0][1] * CM1_TO_HARTREE
 
     @property
     def n_atoms(self) -> int:

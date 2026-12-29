@@ -9,7 +9,7 @@ import pytest
 from pyvtst import Molecule, Reaction
 from pyvtst.core.dual_level import dual_level_point
 from pyvtst.core.rates import cvt_rate, tst_rate
-from pyvtst.core.units import HARTREE_TO_KCAL_PER_MOL
+from pyvtst.core.units import CM1_TO_HARTREE, HARTREE_TO_KCAL_PER_MOL
 from pyvtst.engines import CachedEngine
 from pyvtst.reaction import THEORIES, TUNNELING
 from pyvtst.stores import MemoryStore
@@ -335,3 +335,34 @@ def test_ispe_nodes():
     assert dual.L > 0
     single = quiet_rates(reaction(), 300, theory="cvt")
     assert result.table().splitlines()[0] == single.table().splitlines()[0]
+
+
+# --- Electronic levels --------------------------------------------------------
+
+
+@pytest.mark.parametrize("theory", ["tst", "cvt"])
+def test_high_level_with_levels(theory):
+    levels = [(2, -70.0), (2, 70.0)]
+    plain = reaction(high_level=hl_engine())
+    h2, h, ts = species()
+    split = Reaction(
+        [h2, h.replace(electronic_levels=levels)],
+        ts,
+        LEPSEngine(),
+        products=[h, h2],
+        optimizer=exact_optimizer(),
+        store=MemoryStore(),
+        high_level=hl_engine(),
+    )
+    a = quiet_rates(plain, T, theory=theory).dual_level
+    b = quiet_rates(split, T, theory=theory).dual_level
+    shift = 70.0 * CM1_TO_HARTREE * HARTREE_TO_KCAL_PER_MOL
+    assert b.barrier_ll_kcal - a.barrier_ll_kcal == pytest.approx(shift, rel=1e-9)
+    assert b.barrier_hl_kcal - a.barrier_hl_kcal == pytest.approx(shift, rel=1e-9)
+    if theory == "cvt":
+        for name in ("nodes_s", "nodes_dv"):
+            np.testing.assert_array_equal(
+                getattr(b.correction, name), getattr(a.correction, name)
+            )
+        assert b.correction.s0 == a.correction.s0
+        assert b.correction.length == a.correction.length

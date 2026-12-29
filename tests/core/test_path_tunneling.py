@@ -19,7 +19,12 @@ from pyvtst.core.units import (
     CM1_TO_HARTREE,
     KCAL_PER_MOL_TO_HARTREE,
 )
-from tests.core.paths import make_path, reactants
+from tests.core.paths import (
+    make_path,
+    path_with_levels,
+    reactants,
+    with_levels,
+)
 
 KCAL = KCAL_PER_MOL_TO_HARTREE
 MU = AMU_TO_ME
@@ -378,3 +383,39 @@ def test_turning_points_between_the_same_path_points():
     roots = table.profile.spline.solve(e, extrapolate=False)
     assert np.all((roots > 0.0) & (roots < 0.05))
     assert table._theta(e) == pytest.approx(np.pi * (v_top - e) / omega, rel=1e-6)
+
+
+# Electronic levels
+
+
+def test_detailed_balance_with_levels():
+    curvature = [[0.1 * x, 0.2, 0.4 + 0.3 * x] for x in S_LONG]
+    path = soft_path(curvature)
+    h2, h = reactants()
+    reacts = [h2, with_levels(h, [(2, -70.0), (2, 70.0)])]
+    other, atom = products_at(-3.0)
+    prods = [other, with_levels(atom, [(2, -200.0), (4, 100.0)])]
+    forward = path_tunneling(reacts, path, T_GRID, "sct", products=prods, s_ref=0.0)
+    reverse = path_tunneling(prods, path, T_GRID, "sct", products=reacts, s_ref=0.0)
+    np.testing.assert_allclose(forward.kappa, reverse.kappa, rtol=1e-10)
+
+
+def test_path_and_tunneling_profiles_agree_with_levels():
+    h2, h = reactants()
+    reacts = [h2, with_levels(h, [(2, -70.0), (2, 70.0)])]
+    path = path_with_levels(soft_path(), reacts, [(2, -100.0)])
+    result = path_tunneling(reacts, path, T_GRID, "zct")
+    np.testing.assert_allclose(path.v_ag, result.v_ag, rtol=0.0, atol=1e-12)
+
+
+def test_same_shift_keeps_kappa():
+    level = [(2, -100.0)]
+    curvature = [[0.1 * x, 0.2, 0.4 + 0.3 * x] for x in S_LONG]
+    plain = soft_path(curvature)
+    h2, h = reactants()
+    reacts = [h2, with_levels(h, level)]
+    path = path_with_levels(plain, reacts, level)
+    a = path_tunneling(reactants(), plain, T_GRID, "sct", s_ref=0.0)
+    b = path_tunneling(reacts, path, T_GRID, "sct", s_ref=0.0)
+    np.testing.assert_allclose(b.kappa, a.kappa, rtol=1e-10)
+    np.testing.assert_allclose(b.v_max, a.v_max, rtol=1e-10)

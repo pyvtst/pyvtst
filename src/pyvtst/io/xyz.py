@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -19,6 +21,7 @@ def read_xyz(
     symmetry_number: int = 1,
     optical_isomers: int = 1,
     name: str | None = None,
+    electronic_levels: Iterable[Sequence[Any]] | None = None,
 ) -> Molecule:
     """Read the first frame of an XYZ file.
 
@@ -68,6 +71,7 @@ def read_xyz(
         symmetry_number=symmetry_number,
         optical_isomers=optical_isomers,
         name=comment if name is None else name,
+        electronic_levels=electronic_levels,
     )
 
 

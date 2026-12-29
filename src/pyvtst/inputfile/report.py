@@ -290,6 +290,9 @@ def _species(
             f"symmetry number {mol.symmetry_number}  "
             f"optical isomers {mol.optical_isomers}"
         )
+        if guess.electronic_levels is not None:
+            lines.append("  electronic levels (degeneracy, energy in cm^-1):")
+            lines += [f"    {g:<3d}{e:12.3f}" for g, e in guess.electronic_levels]
         lines.append(f"  energy: {sp.energy:.10f} hartree")
         if hl_energies is not None and n < len(hl_energies):
             lines.append(f"  high-level energy: {hl_energies[n]:.10f} hartree")
