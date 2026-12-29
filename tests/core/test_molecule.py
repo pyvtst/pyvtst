@@ -6,7 +6,7 @@ import pytest
 
 from pyvtst import Molecule
 from pyvtst.core.elements import element
-from pyvtst.core.units import BOHR_TO_ANGSTROM
+from pyvtst.core.units import BOHR_TO_ANGSTROM, CM1_TO_HARTREE
 
 WATER_COORDS = np.array(
     [[0.0, 0.0, 0.2217], [0.0, 1.4309, -0.8867], [0.0, -1.4309, -0.8867]]
@@ -316,3 +316,70 @@ def test_replace_symbols_with_explicit_masses():
 def test_replace_invalid_rejected():
     with pytest.raises(ValueError, match="coords"):
         water().replace(coords=np.zeros((2, 3)))
+
+
+# Electronic levels
+
+
+def hydroxyl(**kwargs):
+    return Molecule(("O", "H"), [[0.0, 0.0, 0.0], [0.0, 0.0, 0.97]], mult=2, **kwargs)
+
+
+def test_levels_are_stored_in_order():
+    mol = hydroxyl(electronic_levels=[(2, 70.0), (2, -70.0)])
+    assert mol.electronic_levels == ((2, -70.0), (2, 70.0))
+    tied = hydroxyl(electronic_levels=[(4, 0), (2, 0)])
+    assert tied.electronic_levels == ((2, 0.0), (4, 0.0))
+
+
+def test_no_levels_by_default():
+    mol = hydroxyl()
+    assert mol.electronic_levels is None
+    assert mol.effective_levels == ((2, 0.0),)
+    assert mol.ground_level == 0.0
+
+
+def test_ground_level_is_the_lowest_in_hartree():
+    mol = hydroxyl(electronic_levels=[(2, 70.0), (2, -70.0)])
+    assert mol.ground_level == -70.0 * CM1_TO_HARTREE
+
+
+def test_default_levels_follow_a_new_multiplicity():
+    assert hydroxyl().replace(mult=4).effective_levels == ((4, 0.0),)
+
+
+def test_levels_in_equality_and_replacement():
+    levels = [(2, -70.0), (2, 70.0)]
+    first, second = hydroxyl(electronic_levels=levels), hydroxyl()
+    assert first != second
+    replaced = second.replace(electronic_levels=first.electronic_levels)
+    assert first == replaced
+    assert first.replace(name="x").electronic_levels == first.electronic_levels
+
+
+def test_empty_levels():
+    with pytest.raises(ValueError, match="electronic_levels"):
+        hydroxyl(electronic_levels=[])
+
+
+@pytest.mark.parametrize("levels", [[2], [(2, 0.0, 1.0)], 2])
+def test_levels_must_be_pairs(levels):
+    with pytest.raises(ValueError, match="electronic_levels"):
+        hydroxyl(electronic_levels=levels)
+
+
+@pytest.mark.parametrize("degeneracy", [0, 1.5, True])
+def test_invalid_degeneracy(degeneracy):
+    with pytest.raises(ValueError, match=f"electronic_levels.*{degeneracy!r}"):
+        hydroxyl(electronic_levels=[(degeneracy, 0.0)])
+
+
+@pytest.mark.parametrize("energy", [float("nan"), float("inf"), "0", 10**400])
+def test_invalid_energy(energy):
+    with pytest.raises(ValueError, match=f"electronic_levels.*{energy!r}"):
+        hydroxyl(electronic_levels=[(2, energy)])
+
+
+def test_species_name_as_levels_gives_a_hint():
+    with pytest.raises(ValueError, match=r"ELECTRONIC_LEVELS\['OH'\]"):
+        hydroxyl(electronic_levels="OH")

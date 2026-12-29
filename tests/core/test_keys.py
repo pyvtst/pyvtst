@@ -250,3 +250,8 @@ def test_any_object_with_key_is_a_level():
 def test_produced_keys_are_valid_store_keys(kind, params, include_masses):
     key = cache_key(kind, water(), LEVEL, include_masses=include_masses, **params)
     assert validate_key(key) == key
+
+
+def test_electronic_levels_are_ignored():
+    levels = water(electronic_levels=[(1, -70.0), (3, 70.0)])
+    assert molecule_key(levels) == molecule_key(water())

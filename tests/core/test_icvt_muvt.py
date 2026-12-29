@@ -7,11 +7,26 @@ import pytest
 
 from pyvtst import Molecule
 from pyvtst.core.partition import ln_q_total
-from pyvtst.core.rates import _variational_minimum, cvt_rate, point_zpe, zpe_energy
+from pyvtst.core.rates import (
+    _variational_minimum,
+    cvt_rate,
+    point_zpe,
+    tst_rate,
+    zpe_energy,
+)
 from pyvtst.core.stationary import StationaryPoint
-from pyvtst.core.units import BOLTZMANN_AU, KCAL_PER_MOL_TO_HARTREE
+from pyvtst.core.units import (
+    BOLTZMANN_AU,
+    CM1_TO_HARTREE,
+    KCAL_PER_MOL_TO_HARTREE,
+)
 from pyvtst.core.variational import icvt_rate, muvt_rate, threshold_energy
-from tests.core.paths import make_path, reactants
+from tests.core.paths import (
+    make_path,
+    path_with_levels,
+    reactants,
+    with_levels,
+)
 
 KCAL = KCAL_PER_MOL_TO_HARTREE
 REF = sum(zpe_energy(r) for r in reactants())
@@ -338,3 +353,91 @@ def test_optical_factor_scales_icvt_details_and_the_muvt_sum_of_states():
     base_mu = muvt_rate(reactants(), path, T_GRID)
     tripled_mu = muvt_rate(reactants(), path, T_GRID, optical_factor=3.0)
     np.testing.assert_allclose(tripled_mu.n_min, 3.0 * base_mu.n_min, rtol=1e-12)
+
+
+# Electronic levels
+
+
+def test_conventional_limit_on_the_path_with_levels():
+    h2, h = reactants()
+    reacts = [h2, with_levels(h, [(2, -70.0), (2, 70.0)])]
+    ts_levels = [(2, -100.0), (4, 300.0)]
+    path = path_with_levels(moving_path(), reacts, ts_levels)
+    i = index_of(path.s, 0.0)
+    ts = StationaryPoint.from_frequencies(
+        path.molecules[i], path.energies[i], [-1500.0, *path.frequencies[i]]
+    )
+    gt = cvt_rate(reacts, path, T_GRID)
+    tst = tst_rate(reacts, ts, T_GRID)
+    np.testing.assert_allclose(gt.k_gt[:, index_of(gt.s, 0.0)], tst.k, rtol=1e-10)
+
+
+def theories(reacts, path, t):
+    """ln k of TST (the path point at s = 0), CVT, ICVT and µVT."""
+    cvt = cvt_rate(reacts, path, t)
+    return (
+        cvt.ln_k_gt[:, index_of(cvt.s, 0.0)],
+        cvt.ln_k,
+        icvt_rate(reacts, path, t).ln_k,
+        muvt_rate(reacts, path, t).ln_k,
+    )
+
+
+def levelled():
+    h2, h = reactants()
+    reacts = [h2, with_levels(h, [(2, -70.0), (2, 70.0)])]
+    return reacts, path_with_levels(moving_path(), reacts, [(2, -100.0), (4, 300.0)])
+
+
+def test_order_of_the_theories_with_levels():
+    reacts, path = levelled()
+    tst, cvt, icvt, muvt = theories(reacts, path, T_GRID)
+    assert np.all(muvt <= icvt + 1e-10)
+    assert np.all(cvt <= tst + 1e-10)
+    # The order of ICVT and CVT is exact at each path point. Each minimum has its
+    # own parabola, so the refined values can differ from it by a small amount.
+    assert np.all(icvt <= cvt + 1e-4)
+    at_points = icvt_rate(reacts, path, T_GRID).ln_k_igt
+    assert np.all(at_points <= cvt_rate(reacts, path, T_GRID).ln_k_gt + 1e-12)
+
+
+def test_levels_change_every_theory_by_the_same_factor():
+    reacts, path = levelled()
+    plain = theories(reactants(), moving_path(), T_GRID)
+    changes = [
+        b - a for a, b in zip(plain, theories(reacts, path, T_GRID), strict=True)
+    ]
+    for change in changes[1:]:
+        np.testing.assert_allclose(change, changes[0], rtol=0.0, atol=1e-9)
+
+
+def test_same_shift_of_reactants_and_transition_state():
+    level = [(2, -100.0)]
+    h2, h = reactants()
+    reacts = [h2, with_levels(h, level)]
+    plain = moving_path()
+    path = path_with_levels(plain, reacts, level)
+    a = cvt_rate(reactants(), plain, T_GRID)
+    b = cvt_rate(reacts, path, T_GRID)
+    np.testing.assert_allclose(b.k, a.k, rtol=1e-10)
+    np.testing.assert_allclose(b.s_star, a.s_star, rtol=1e-10)
+    np.testing.assert_allclose(path.v_ag, plain.v_ag, rtol=0.0, atol=1e-12)
+    np.testing.assert_allclose(
+        threshold_energy(reacts, path)[1],
+        threshold_energy(reactants(), plain)[1],
+        rtol=1e-10,
+    )
+
+
+def test_product_levels_in_the_threshold():
+    path = moving_path()
+    h2, h = products()
+    height = 8000.0
+    lifted = [h2, with_levels(h, [(2, height)])]
+    v_max = threshold_energy(reactants(), path)[1]
+    expected = sum(zpe_energy(p) for p in products()) - REF + height * CM1_TO_HARTREE
+    assert expected > v_max
+    assert threshold_energy(reactants(), path, lifted)[0] == pytest.approx(expected)
+    assert icvt_rate(reactants(), path, T_GRID, products=lifted).e_th == pytest.approx(
+        expected
+    )

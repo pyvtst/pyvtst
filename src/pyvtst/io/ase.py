@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy.typing as npt
@@ -31,6 +32,7 @@ def from_ase(
     symmetry_number: int = 1,
     optical_isomers: int = 1,
     name: str | None = None,
+    electronic_levels: Iterable[Sequence[Any]] | None = None,
 ) -> Molecule:
     """Build a ``Molecule`` from ``atoms``.
 
@@ -57,6 +59,7 @@ def from_ase(
         symmetry_number=symmetry_number,
         optical_isomers=optical_isomers,
         name=name,
+        electronic_levels=electronic_levels,
     )
 
 

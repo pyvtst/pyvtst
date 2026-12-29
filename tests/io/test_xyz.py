@@ -71,3 +71,10 @@ def test_round_trip(tmp_path):
     back = read_xyz(path, charge=1, mult=2, masses=masses, symmetry_number=1)
     np.testing.assert_allclose(back.coords, original.coords, rtol=0, atol=1e-8)
     assert back.replace(coords=original.coords) == original
+
+
+def test_electronic_levels_passed_through(tmp_path):
+    path = tmp_path / "oh.xyz"
+    path.write_text("2\nOH\nO 0 0 0\nH 0 0 0.97\n")
+    mol = read_xyz(path, mult=2, electronic_levels=[(2, -70.0), (2, 70.0)])
+    assert mol.electronic_levels == ((2, -70.0), (2, 70.0))

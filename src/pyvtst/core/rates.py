@@ -106,8 +106,14 @@ class CVTResult:
 
 
 def zpe_energy(sp: StationaryPoint) -> float:
-    """Electronic energy plus zero-point energy, in hartree."""
-    return sp.energy + sp.zpe
+    """Electronic energy, zero-point energy and lowest electronic level, hartree."""
+    return sp.energy + sp.zpe + sp.molecule.ground_level
+
+
+def point_energy(path: ReactionPath, i: int) -> float:
+    """:func:`zpe_energy` of the usable path point ``i``, in hartree."""
+    zpe = point_zpe(cast(FloatArray, path.frequencies[i]))
+    return float(path.energies[i]) + zpe + path.molecules[i].ground_level
 
 
 def optical_factor(reactants: Sequence[StationaryPoint], ts: StationaryPoint) -> float:
@@ -406,7 +412,7 @@ def _generalized_si(
             + ln_q_vib(nu, t)
             + ln_q_elec(mol, t)
         )
-        barrier = (float(path.energies[i]) + point_zpe(freqs)) - reference
+        barrier = point_energy(path, i) - reference
         columns.append(ln_optical + _ln_rate_si(ln_q, barrier, reactants, t))
     return np.array(path.s[usable]), np.stack(columns, axis=1), usable
 

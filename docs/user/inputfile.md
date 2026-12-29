@@ -108,6 +108,7 @@ first.
 | `symmetry_number` | integer | 1 | Rotational symmetry number |
 | `optical_isomers` | integer | 1 | 2 for a chiral species, 1 otherwise; see [Molecules](molecules.md#symmetry-numbers-and-optical-isomers) |
 | `masses` | array of numbers | standard isotopes | Atomic masses in amu, one per atom |
+| `electronic_levels` | array or string | one level, `mult` | [degeneracy, energy in cm⁻¹] pairs, or a species name such as `"OH"`; see [Electronic levels](molecules.md#electronic-levels) |
 | `xyz` | string | | Inline geometry: one `symbol x y z` line per atom |
 | `zmatrix` | string | | Inline [Z-matrix](molecules.md#z-matrices); its angles are in degrees |
 | `units` | string | `"angstrom"` | Unit of `xyz` and of the distances in `zmatrix`: `"angstrom"` or `"bohr"` |

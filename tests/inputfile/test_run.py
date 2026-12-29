@@ -11,6 +11,7 @@ from pyvtst.io import from_zmatrix
 from pyvtst.ports import ConvergenceError
 from tests.inputfile.conftest import (
     H3_INPUT,
+    PRODUCTS,
     CountingLEPS,
     ExactOptimizer,
     dual_level_text,
@@ -292,3 +293,72 @@ def test_jobs_from_the_call(write, registry, seen_jobs):
 def test_invalid_jobs_from_the_call(write, registry, bad):
     with pytest.raises(ValueError, match="jobs"):
         run(write(H3_INPUT), registry=registry, jobs=bad)
+
+
+# Electronic levels
+
+
+def with_levels(value):
+    """H3_INPUT with ``electronic_levels`` on the H atom."""
+    atom = 'name = "H"\nmult = 2\n'
+    assert atom in H3_INPUT
+    return H3_INPUT.replace(atom, f"{atom}electronic_levels = {value}\n")
+
+
+def test_levels_give_the_same_numbers_as_the_python_api(write, registry):
+    (result,) = run(write(with_levels("[[2, -70.0], [2, 70.0]]")), registry=registry)
+    direct = direct_reaction(CountingLEPS())
+    h2, h = direct.reactants
+    split = Reaction(
+        [h2, h.replace(electronic_levels=[(2, -70.0), (2, 70.0)])],
+        direct.ts,
+        CountingLEPS(),
+        optimizer=ExactOptimizer(),
+    )
+    np.testing.assert_array_equal(
+        result.k, split.rates([300, 1000], tunneling="eckart").k
+    )
+
+
+def test_report_lists_the_levels_of_the_species_that_has_them(
+    write, tmp_path, registry
+):
+    output = tmp_path / "h3.out"
+    run(
+        write(with_levels("[[2, -70.0], [2, 70.0]]")),
+        output=output,
+        registry=registry,
+    )
+    text = output.read_text()
+    block = (
+        "  electronic levels (degeneracy, energy in cm^-1):\n"
+        "    2       -70.000\n"
+        "    2        70.000\n"
+    )
+    assert text.count(block) == 1
+    assert text.index("reactant 'H'") < text.index(block)
+    assert text.index(block) < text.index("transition state 'H3'")
+
+
+def test_report_without_levels_has_no_line_about_them(write, tmp_path, registry):
+    output = tmp_path / "h3.out"
+    run(write(H3_INPUT), output=output, registry=registry)
+    assert "electronic level" not in output.read_text()
+
+
+def test_report_lists_the_levels_of_the_other_species(write, tmp_path, registry):
+    text = H3_INPUT.replace(
+        'name = "H3"\n', 'name = "H3"\nelectronic_levels = [[2, 11.0]]\n'
+    )
+    text = text.replace("[[rates]]", PRODUCTS.lstrip() + "\n[[rates]]")
+    text = text.replace(
+        "[products.p2]\n", "[products.p2]\nelectronic_levels = [[2, 22.0]]\n"
+    )
+    output = tmp_path / "h3.out"
+    run(write(text), output=output, registry=registry)
+    report = output.read_text()
+    assert report.count("electronic levels") == 2
+    ts, first, second = (
+        report.index(s) for s in ("transition state 'H3'", "11.000\n", "22.000\n")
+    )
+    assert ts < first < report.index("product 'H2'") < second

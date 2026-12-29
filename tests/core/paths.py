@@ -1,9 +1,12 @@
 """Hand-made reaction paths around the H + H2 test species, without an engine."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from pyvtst.core.mep import ReactionPath, generalized_zpe
 from pyvtst.core.rates import zpe_energy
+from pyvtst.core.stationary import StationaryPoint
 from tests.core.test_rates import h2, h3_ts, h_atom
 
 
@@ -54,3 +57,16 @@ def make_path(
         freq_scale=freq_scale,
         curvature=curvature,
     )
+
+
+def with_levels(sp, levels):
+    """``sp`` with the electronic levels ``levels`` on its molecule."""
+    mol = sp.molecule.replace(electronic_levels=levels)
+    return StationaryPoint.from_frequencies(mol, sp.energy, sp.frequencies)
+
+
+def path_with_levels(path, reacts, ts_levels):
+    """``path`` as computed with these reactants and transition-state levels."""
+    mols = tuple(m.replace(electronic_levels=ts_levels) for m in path.molecules)
+    reference = sum(zpe_energy(r) for r in reacts)
+    return replace(path, molecules=mols, reference_zpe_energy=reference)

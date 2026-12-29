@@ -74,7 +74,10 @@ $$
 V_a^G(s) = V_\mathrm{MEP}(s) + \mathrm{ZPE}^G(s),
 $$
 
-measured from the reactants' zero-point level. At the saddle point,
+measured from the reactants' zero-point level. With
+[electronic levels](molecules.md#electronic-levels), it also contains the lowest
+level $\varepsilon_0$ of the transition state, at every $s$, and the reactants'
+level contains theirs. At the saddle point,
 $V_a^G(0) = \Delta E_0^\ddagger$, the barrier of TST. Away from it the two
 curves can differ a lot:
 

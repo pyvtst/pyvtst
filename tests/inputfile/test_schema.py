@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from pyvtst import ELECTRONIC_LEVELS
 from pyvtst.core.units import ANGSTROM_TO_BOHR
 from pyvtst.inputfile import DEFAULT_REGISTRY, Field, InputError, load
 from pyvtst.inputfile.schema import _convert
@@ -793,3 +794,66 @@ def test_jobs_must_be_at_least_one(write, value):
 def test_jobs_must_be_an_integer(write, value):
     errors = load_errors(write, f"jobs = {value}\n" + PYSCF_INPUT)
     only_error(errors, "jobs")
+
+
+# Electronic levels
+
+
+def with_levels(value):
+    """PYSCF_INPUT with ``electronic_levels`` on reactant r2."""
+    assert R2_TABLE in PYSCF_INPUT
+    return PYSCF_INPUT.replace(R2_TABLE, f"{R2_TABLE}electronic_levels = {value}\n")
+
+
+def test_electronic_levels(write):
+    spec = load(write(with_levels("[[2, 70.0], [2, -70.0]]")))
+    assert spec.reactants[1].electronic_levels == ((2, -70.0), (2, 70.0))
+    assert spec.reactants[0].electronic_levels is None
+
+
+def radical_plus_h2(geometry, name, ts_atoms, extra=""):
+    """PYSCF_INPUT with the H atom replaced by a radical that has levels ``name``."""
+    text = PYSCF_INPUT.replace(
+        R2_TABLE,
+        f'[reactants.r2]\nmult = 2\n{geometry}\nelectronic_levels = "{name}"\n{extra}',
+    )
+    return text.replace("H -0.85 0.0 0.0\n", ts_atoms)
+
+
+def test_electronic_levels_of_a_species_name(write):
+    text = radical_plus_h2(
+        'zmatrix = """\nO\nH 1 0.97\n"""',
+        "OH",
+        "O -1.2 0.0 0.0\nH -1.2 0.97 0.0\n",
+    )
+    assert load(write(text)).reactants[1].electronic_levels == ELECTRONIC_LEVELS["OH"]
+
+
+def test_electronic_levels_of_an_atom(write):
+    text = radical_plus_h2('xyz = "F 0 0 0"', "F", "F -1.2 0.0 0.0\n")
+    assert load(write(text)).reactants[1].electronic_levels == ELECTRONIC_LEVELS["F"]
+
+
+def test_species_name_of_another_molecule(write):
+    errors = load_errors(write, with_levels('"OH"'))
+    assert any(
+        "reactants.r2.electronic_levels: 'OH'" in e and "atoms H and charge 0" in e
+        for e in errors
+    ), errors
+
+
+def test_unknown_species_name(write):
+    error = only_error(
+        load_errors(write, with_levels('"XYZ"')), "reactants.r2.electronic_levels: "
+    )
+    assert "'XYZ'" in error
+    assert "OH" in error
+
+
+@pytest.mark.parametrize(
+    "value", ["[[0, 0.0]]", "[]", "3", "[[2, nan]]", f"[[2, 1{'0' * 400}]]"]
+)
+def test_invalid_electronic_levels(write, value):
+    only_error(
+        load_errors(write, with_levels(value)), "reactants.r2.electronic_levels: "
+    )

@@ -62,3 +62,8 @@ def test_embedding_failure(monkeypatch):
 def test_symmetry_and_optical_isomers_passed_through():
     mol = from_smiles("C", symmetry_number=12, optical_isomers=2)
     assert (mol.symmetry_number, mol.optical_isomers) == (12, 2)
+
+
+def test_electronic_levels_passed_through():
+    mol = from_smiles("[OH]", electronic_levels=[(2, -70.0), (2, 70.0)])
+    assert mol.electronic_levels == ((2, -70.0), (2, 70.0))

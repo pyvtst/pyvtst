@@ -95,6 +95,7 @@ def channel(
     store: Store | None = None,
     optimizer: ExactOptimizer | None = None,
     reactants: tuple[Molecule, ...] | None = None,
+    guess: Molecule | None = None,
     **kwargs: object,
 ) -> Reaction:
     """The H + HD reaction of the attack at ``end``, with products.
@@ -110,7 +111,7 @@ def channel(
         products = [h_atom(), diatomic((M_D, M_H), "DH")]
     return Reaction(
         list(reactants) if reactants is not None else default,
-        ts(end),
+        guess if guess is not None else ts(end),
         engine,
         products=products,
         optimizer=optimizer if optimizer is not None else ExactOptimizer(),

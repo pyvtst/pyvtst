@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from pyvtst import units
 from pyvtst.core.arrhenius import ArrheniusFit, MultiArrheniusFit, fit_arrhenius
+from pyvtst.core.electronic import ELECTRONIC_LEVELS, center_levels
 from pyvtst.core.mep import ReactionPath
 from pyvtst.core.molecule import Molecule
 
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 __version__ = "0.3.0"
 
 __all__ = [
+    "ELECTRONIC_LEVELS",
     "ArrheniusFit",
     "Molecule",
     "MultiArrheniusFit",
@@ -27,6 +29,7 @@ __all__ = [
     "Reaction",
     "ReactionPath",
     "__version__",
+    "center_levels",
     "fit_arrhenius",
     "plot_free_energy",
     "plot_path",

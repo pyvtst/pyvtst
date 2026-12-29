@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy.typing as npt
 
@@ -100,6 +101,7 @@ def from_zmatrix(
     optical_isomers: int = 1,
     name: str = "",
     units: LengthUnit = "angstrom",
+    electronic_levels: Iterable[Sequence[Any]] | None = None,
 ) -> Molecule:
     """Build a molecule from a Z-matrix text.
 
@@ -124,6 +126,7 @@ def from_zmatrix(
         optical_isomers=optical_isomers,
         name=name,
         units="bohr",
+        electronic_levels=electronic_levels,
     )
 
 

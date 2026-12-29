@@ -34,7 +34,7 @@ from pyvtst.core.rates import (
     _to_reported_units,
     _variational_minimum,
     path_end_name,
-    point_zpe,
+    point_energy,
     usable_points,
     widen_hint,
     zpe_energy,
@@ -332,14 +332,7 @@ def _v_ag(
 ) -> FloatArray:
     """V_a^G at the usable points, from the reactants' zero-point level."""
     reference = sum(zpe_energy(sp) for sp in reactants)
-    return np.array(
-        [
-            float(path.energies[i])
-            + point_zpe(cast(FloatArray, path.frequencies[i]))
-            - reference
-            for i in usable
-        ]
-    )
+    return np.array([point_energy(path, i) - reference for i in usable])
 
 
 def _threshold(

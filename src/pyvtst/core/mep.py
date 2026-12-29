@@ -392,8 +392,8 @@ class ReactionPath:
         zpe: Generalized zero-point energy in hartree, NaN for points without
             a Hessian.
         reference_energy: Sum of the reactants' energies, hartree.
-        reference_zpe_energy: Sum of the reactants' energies plus zero-point
-            energies, hartree.
+        reference_zpe_energy: Sum of the reactants' energies, zero-point
+            energies and lowest electronic levels, hartree.
         ts_index: Index of the transition state.
         method: The stepping method, ``"lqa"`` or ``"euler"``.
         ds: The step size in bohr.
@@ -522,9 +522,11 @@ class ReactionPath:
     def v_ag(self) -> FloatArray:
         """V_a^G(s): V_MEP plus generalized ZPE, relative to the reactants' ZPE level.
 
-        In hartree; NaN for points without a Hessian.
+        In hartree; NaN for points without a Hessian. Like the reference, the
+        values include the lowest electronic level.
         """
-        return _frozen(self.energies + self.zpe - self.reference_zpe_energy)
+        ground = self.molecules[self.ts_index].ground_level
+        return _frozen(self.energies + self.zpe + ground - self.reference_zpe_energy)
 
     @property
     def has_frequencies(self) -> npt.NDArray[np.bool_]:

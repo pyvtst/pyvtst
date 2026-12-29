@@ -179,7 +179,8 @@ it.
 
 ### 4. Lowest tunneling energy
 
-$E_0$ is the higher of the reactants' and the products' zero-point levels.
+$E_0$ is the higher of the reactants' and the products' zero-point levels, with
+their lowest [electronic levels](molecules.md#electronic-levels).
 When $V_a^G$ at an end of the path is above $E_0$, the path does not reach
 down far enough: $E_0$ is raised to that end and a warning names the side and
 the gap. κ is then too low at low temperature. If $V^\mathrm{AG}$ is not above
