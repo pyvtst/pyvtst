@@ -1,6 +1,7 @@
 """Shared process code: executable links, separate output files, job directories."""
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -146,6 +147,57 @@ def test_temporary_job_directory_is_removed(tmp_path):
         assert path.name.startswith("pyvtst-test-")
         assert path.is_dir()
     assert not path.exists()
+
+
+def held_files(monkeypatch, failures):
+    """Make the next ``failures`` removals fail as on Windows, when a stopped
+    process still holds a file; count every removal."""
+    real = shutil.rmtree
+    calls = []
+
+    def rmtree(path):
+        calls.append(path)
+        if len(calls) <= failures:
+            raise PermissionError(32, "being used by another process")
+        real(path)
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+    monkeypatch.setattr(process, "REMOVE_PAUSE", 0.0)
+    return calls
+
+
+def test_removal_is_tried_again_while_a_file_is_held(tmp_path, monkeypatch):
+    calls = held_files(monkeypatch, failures=2)
+    (tmp_path / "job").mkdir()
+    process.remove_directory(tmp_path / "job")
+    assert len(calls) == 3
+    assert not (tmp_path / "job").exists()
+
+
+def test_removal_gives_up_with_a_warning(tmp_path, monkeypatch):
+    held_files(monkeypatch, failures=1000)
+    monkeypatch.setattr(process, "REMOVE_SECONDS", 0.0)
+    (tmp_path / "job").mkdir()
+    with pytest.warns(UserWarning, match="cannot remove the job directory"):
+        process.remove_directory(tmp_path / "job")
+    assert (tmp_path / "job").is_dir()
+
+
+def test_removal_of_a_missing_directory(tmp_path):
+    process.remove_directory(tmp_path / "gone")
+
+
+def test_error_of_the_job_is_not_hidden_by_the_cleanup(monkeypatch):
+    held_files(monkeypatch, failures=1000)
+    monkeypatch.setattr(process, "REMOVE_SECONDS", 0.0)
+    with (
+        pytest.warns(UserWarning, match="cannot remove"),
+        pytest.raises(RuntimeError, match="timeout"),
+        process.job_directory(None, "x", prefix="pyvtst-test-") as path,
+    ):
+        raise RuntimeError("timeout")
+    monkeypatch.undo()
+    shutil.rmtree(path)
 
 
 def test_kept_job_directories_are_numbered(tmp_path):

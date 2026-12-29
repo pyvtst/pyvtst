@@ -31,6 +31,41 @@ def parse_submit(text: str) -> dict[str, str]:
     return values
 
 
+def parse_arguments(value: str) -> list[str]:
+    """The arguments of an ``arguments`` line in the HTCondor syntax: the value
+    in double quotes, each argument in single quotes, a quote written two times
+    inside an argument."""
+    text = value.strip()
+    if not (text.startswith('"') and text.endswith('"')):
+        return text.split()
+    text = text[1:-1].replace('""', '"')
+    found: list[str] = []
+    current: list[str] = []
+    quoted = False
+    started = False
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quoted and char == "'" and text[i + 1 : i + 2] == "'":
+            current.append("'")
+            i += 2
+            continue
+        if char == "'":
+            quoted = not quoted
+            started = True
+        elif char.isspace() and not quoted:
+            if started:
+                found.append("".join(current))
+                current, started = [], False
+        else:
+            current.append(char)
+            started = True
+        i += 1
+    if started:
+        found.append("".join(current))
+    return found
+
+
 def condor_submit(args: list[str]) -> int:
     scheduler.record_call("condor_submit", args)
     if scheduler.rejected():
@@ -50,6 +85,12 @@ def condor_submit(args: list[str]) -> int:
             "transfer": transfer,
             "inputs": inputs,
             "stdout": description.get("output", "condor.out"),
+            "stderr": description.get("error"),
+            "command": (
+                [description["executable"], *parse_arguments(description["arguments"])]
+                if description.get("universe") == "local"
+                else None
+            ),
             "description": description,
         }
     )

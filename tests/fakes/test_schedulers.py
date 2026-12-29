@@ -1,7 +1,10 @@
 """The fake HTCondor commands."""
 
 import subprocess
+import sys
+from pathlib import Path
 
+from pyvtst.programs.htcondor import driver_description
 from tests.fakes.scheduler import MODE_VARIABLE
 
 
@@ -80,3 +83,15 @@ def test_htcondor_idle_held_and_removed(fake_htcondor, tmp_path, monkeypatch):
     )
     assert history.stdout == f"{identifier}\t3\tundefined\n"
     assert [c[0] for c in fake_htcondor.calls()].count("condor_rm") == 1
+
+
+def test_htcondor_local_universe_gets_the_arguments_unchanged(fake_htcondor, tmp_path):
+    arguments = ["-c", "import sys; print(sys.argv[1:])", "a b", "it's", 'say "x"', ""]
+    description = driver_description(Path(sys.executable), arguments, tmp_path, "d")
+    (tmp_path / "d.sub").write_text(description)
+    result = run(["condor_submit", "-terse", "d.sub"], cwd=tmp_path)
+    assert result.returncode == 0
+    fake_htcondor.wait_until_ended()
+    assert (tmp_path / "d-driver.stdout").read_text().strip() == str(
+        ["a b", "it's", 'say "x"', ""]
+    )

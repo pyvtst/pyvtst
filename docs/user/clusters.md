@@ -190,24 +190,86 @@ lists the pending jobs.
 
 Work that needs a pending result does not start. Thus a no-wait run makes one
 step of a reaction-path branch for each run of the command. For the path,
-use a run that waits, or submit the driver itself as a scheduler job.
+use a run that waits, or use `pyvtst submit` to run the driver as an HTCondor job.
 
-## The driver on a login node
+## The driver as an HTCondor job
 
-The driver must run for the full calculation. If you log out, the driver
-stops. Use one of these:
+The driver must run for the full calculation. With HTCondor, you can submit
+the driver itself as a job:
+
+```bash
+pyvtst submit h3.toml
+```
+
+The command loads the input file, writes `h3-driver.sub` next to it and runs
+`condor_submit`. It prints the cluster identifier and the report path, and it
+stops. The calculation runs in the driver job. You can log out.
+
+The driver job uses the HTCondor *local universe*. It starts at once on the
+access point, and from there it submits the Gaussian and ORCA jobs. It runs
+`python -m pyvtst h3.toml` with the Python interpreter that ran `pyvtst
+submit`, and it gets your environment (`getenv = true`). `-o PATH` and
+`--jobs N` apply to the driver job as they do to `pyvtst h3.toml`.
+
+The command writes these files next to the input file:
+
+- `h3-driver.sub`, the submit description;
+- `h3-driver.stdout`, `h3-driver.stderr` and `h3-driver.log`, the output and
+  the HTCondor log of the driver;
+- `h3-driver.json`, the driver record with the cluster identifier.
+
+The report and the result store are the same as after `pyvtst h3.toml`.
+
+`pyvtst submit` accepts only an input that sends its heavy work to HTCondor.
+The input needs `[scheduler]` with `type = "htcondor"`, and `[engine]` and
+`[high_level]` must run Gaussian or ORCA. A geomeTRIC optimizer is acceptable.
+Otherwise the work, for example a PySCF calculation, would run on the access
+point. The command refuses a second driver for the same input while the first
+one is in the queue. Remove the first one with `condor_rm`.
+
+Use `condor_q` to see the driver and `condor_rm` to stop it. `condor_rm` sends
+SIGTERM to the driver. The driver then cancels its Gaussian and ORCA jobs,
+writes the report with what finished, and stops with exit code 143. If the
+driver stops in another way, the job records let the next run continue. The
+same is true after a restart of the HTCondor `schedd`, which starts the driver
+again from the beginning.
+
+An input file with the name `submit` runs as `pyvtst ./submit`.
+
+```{note}
+Some pools turn off the local universe. The driver job then stays idle in
+`condor_q`; ask your administrator. A pool can also refuse `getenv = true`.
+Then `condor_submit` fails with a message, and you can write the submit
+description by hand with an `environment` line.
+```
+
+For a Python script, write the submit description by hand:
+
+```text
+universe   = local
+executable = /path/to/venv/bin/python
+arguments  = "my_script.py"
+initialdir = /path/to/calc
+getenv     = true
+output     = my_script.stdout
+error      = my_script.stderr
+log        = my_script.log
+queue
+```
+
+On a login node, you can also keep the driver alive in another way:
 
 - `nohup pyvtst h3.toml > h3.log 2>&1 &`
 - a `tmux` or `screen` session;
-- `--no-wait`, run again from time to time;
-- a scheduler job for the driver itself, with a long time limit and one core.
+- `--no-wait`, run again from time to time.
 
 If the driver stops, the job records let the next run continue.
 
-## Ctrl-C
+## Ctrl-C and SIGTERM
 
 Ctrl-C in the driver cancels every scheduler job that the run waits for, and
-the run stops with exit code 130. A cancelled job is submitted again by the
+the run stops with exit code 130. SIGTERM does the same, and the run stops with
+exit code 143. A cancelled job is submitted again by the
 next run. The jobs of a no-wait run stay in the queue.
 
 ## Failures
