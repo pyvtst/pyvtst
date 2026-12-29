@@ -236,10 +236,10 @@ count the surfaces:
 - In a [dual-level](dual-level.md) calculation, the same levels apply to both
   engines. They are not correct for both when only one of the engines contains
   spin-orbit coupling.
-- The levels of the transition state apply at every point of the path. The ends of
-  the path thus do not reach the lowered level of the reactants or products. For
-  Cl, a gap of 0.84 kcal/mol stays, and ZCT and SCT are too low at very low
-  temperatures. The warning about the path end gives the size of the gap.
+- pyvtst uses the levels of the transition state at every point of the path. The
+  path thus ends above the lowered level of the reactants: by 0.84 kcal/mol for
+  Cl, even for a long path. ZCT and SCT leave out the tunneling below that energy.
+  This matters only at very low temperatures.
 - ICVT and µVT use only the lowest level of the transition state for the threshold.
 
 ## Isotopes
