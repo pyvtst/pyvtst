@@ -49,6 +49,12 @@ _ORIENT_TIE = 1e-12
 # Masses (amu) closer than this count as the same isotope.
 _MASS_MATCH = 1e-6
 _MAX_DOUBLINGS = 100
+# Mass-scaled displacement (bohr) along the transition vector, at which the
+# Hessians for the first step are computed.
+HESSIAN_STEP = 0.05
+# The correction of the first points for the gradient that remains at the saddle
+# point may be at most this fraction of the step.
+_MAX_SHIFT = 0.1
 
 
 # Mass-scaled coordinates
@@ -95,17 +101,96 @@ def transition_vector(ts: StationaryPoint) -> FloatArray:
 # Steps
 
 
+def first_points(
+    x: npt.ArrayLike,
+    gradient: npt.ArrayLike,
+    hessian: npt.ArrayLike,
+    hessian_plus: npt.ArrayLike,
+    hessian_minus: npt.ArrayLike,
+    direction: npt.ArrayLike,
+    ds: float,
+    basis: npt.ArrayLike | None = None,
+) -> tuple[FloatArray, FloatArray, bool]:
+    """Return the first point of each branch, to third order in ``ds``.
+
+    The steepest-descent path leaves a saddle point along the transition vector
+    v, but it bends away from it: ``x(±ds) = x_ts ± v ds + ½ c ds² ± e ds³/6``,
+    with c and e from the derivatives of the Hessian along v. A straight step
+    misses the path by ``½ |c| ds²``, and the path curvature at such a point is
+    wrong for every step size. Both points are also moved by the Newton step
+    ``-F⁻¹g`` to the exact saddle point, when that step is at most ``ds``/10.
+
+    Args:
+        x: The optimized transition state, shape (n,).
+        gradient: The gradient that remains there, shape (n,).
+        hessian: The Hessian F there, shape (n, n).
+        hessian_plus: The Hessian at ``x + HESSIAN_STEP * direction``.
+        hessian_minus: The Hessian at ``x - HESSIAN_STEP * direction``.
+        direction: The unit transition vector v, shape (n,).
+        ds: Arc length of the step, > 0.
+        basis: Orthonormal columns spanning the space the path moves in, as in
+            :func:`lqa_step`. Defaults to the whole space.
+
+    Returns:
+        ``(plus, minus, corrected)``: the points at +ds and -ds along
+        ``direction``, and whether the Newton step was applied.
+
+    References:
+        M. Page and J. W. McIver, J. Chem. Phys. 88, 922 (1988).
+    """
+    x0 = np.asarray(x, dtype=np.float64).reshape(-1)
+    b = np.eye(x0.size) if basis is None else np.asarray(basis, dtype=np.float64)
+
+    def inner(m: npt.ArrayLike) -> FloatArray:
+        return np.asarray(b.T @ np.asarray(m, dtype=np.float64) @ b)
+
+    f, plus, minus = inner(hessian), inner(hessian_plus), inner(hessian_minus)
+    v = b.T @ np.asarray(direction, dtype=np.float64).reshape(-1)
+    v /= np.linalg.norm(v)
+    a = (plus - minus) / (2.0 * HESSIAN_STEP)  # dF/ds along v
+    a2 = (plus + minus - 2.0 * f) / HESSIAN_STEP**2
+    lam = float(v @ f @ v)
+    across = scipy.linalg.null_space(v[None, :])
+
+    def solve(n: int, rhs: FloatArray) -> FloatArray:
+        """(F - nλ)⁻¹ on the space without v; λ < 0 makes it positive."""
+        m = across.T @ f @ across - n * lam * np.eye(across.shape[1])
+        return np.asarray(across @ scipy.linalg.solve(m, across.T @ rhs))
+
+    c = -solve(2, a @ v)
+    e = solve(3, 3.0 * (v @ a @ v) * c - 3.0 * a @ c - a2 @ v) - (c @ c) * v
+
+    values, vectors = scipy.linalg.eigh(f)
+    g = vectors.T @ (b.T @ np.asarray(gradient, dtype=np.float64).reshape(-1))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        shift = -vectors @ np.where(g != 0.0, g / values, 0.0)
+    corrected = bool(np.linalg.norm(shift) <= _MAX_SHIFT * ds)
+    if not corrected:
+        shift = np.zeros_like(shift)
+
+    def point(sign: float) -> FloatArray:
+        step = shift + sign * ds * v + 0.5 * ds**2 * c + sign * ds**3 / 6.0 * e
+        return np.asarray(x0 + b @ step, dtype=np.float64)
+
+    return point(1.0), point(-1.0), corrected
+
+
 def lqa_step(
     gradient: npt.ArrayLike,
     hessian: npt.ArrayLike,
     ds: float,
     basis: npt.ArrayLike | None = None,
+    hessian_rate: npt.ArrayLike | None = None,
 ) -> tuple[FloatArray, bool]:
     """Take a Page-McIver local quadratic approximation (LQA) step.
 
     The steepest-descent path of the quadratic model at the current point is
     followed for an arc length of ``ds``. On a quadratic surface the new point
     lies exactly on the steepest-descent path.
+
+    With ``hessian_rate`` the Hessian of the model changes linearly with s.
+    This corrected LQA step keeps the point on a path whose Hessian changes,
+    where the constant Hessian leaves an offset that the path curvature shows.
 
     Args:
         gradient: Gradient at the current point, shape (n,).
@@ -114,6 +199,7 @@ def lqa_step(
         basis: Orthonormal columns, shape (n, k), spanning the space to step
             in (for a molecule, the space without overall translations and
             rotations). Defaults to the whole space.
+        hessian_rate: dH/ds, shape (n, n). ``None`` keeps the Hessian constant.
 
     Returns:
         ``(displacement, at_minimum)``. When the model's minimum is closer
@@ -125,12 +211,14 @@ def lqa_step(
 
     References:
         M. Page and J. W. McIver, J. Chem. Phys. 88, 922 (1988).
+        M. Page, C. Doubleday and J. W. McIver, J. Chem. Phys. 93, 5634 (1990).
     """
     g = np.asarray(gradient, dtype=np.float64).reshape(-1)
     b = np.eye(g.size) if basis is None else np.asarray(basis, dtype=np.float64)
     if not ds > 0:
         raise ValueError(f"ds: must be positive, got {ds}")
-    lam, u = scipy.linalg.eigh(b.T @ np.asarray(hessian, dtype=np.float64) @ b)
+    h = b.T @ np.asarray(hessian, dtype=np.float64) @ b
+    lam, u = scipy.linalg.eigh(h)
     gi = u.T @ (b.T @ g)
     norm = float(np.linalg.norm(gi))
     if norm == 0.0:
@@ -158,6 +246,11 @@ def lqa_step(
         )
         if total <= ds:
             return np.asarray(b @ (u @ (-gi / lam)), dtype=np.float64), True
+    if hessian_rate is not None:
+        rate = b.T @ np.asarray(hessian_rate, dtype=np.float64) @ b
+        moved = _follow(b.T @ g, h, rate, ds)
+        if moved is not None:
+            return np.asarray(b @ moved, dtype=np.float64), False
     t_hi = ds / norm
     for _ in range(_MAX_DOUBLINGS):
         if arc(t_hi) >= ds:
@@ -169,6 +262,38 @@ def lqa_step(
         lambda t: arc(t) - ds, 0.0, t_hi, xtol=1e-13 * t_hi, rtol=1e-14
     )
     return displacement(float(t)), False
+
+
+def _follow(
+    g: FloatArray, h: FloatArray, rate: FloatArray, ds: float
+) -> FloatArray | None:
+    """Integrate dx/ds = -g/|g| and dg/ds = (h + s rate) dx/ds from 0 to ``ds``.
+
+    ``None`` when the gradient of the model vanishes on the way.
+    """
+    n = g.size
+    floor = 1e-8 * float(np.linalg.norm(g))
+
+    def slope(s: float, y: FloatArray) -> FloatArray:
+        u = -y[n:] / np.linalg.norm(y[n:])
+        return np.concatenate([u, (h + s * rate) @ u])
+
+    def vanishes(s: float, y: FloatArray) -> float:
+        return float(np.linalg.norm(y[n:])) - floor
+
+    vanishes.terminal = True  # type: ignore[attr-defined]
+    found = scipy.integrate.solve_ivp(
+        slope,
+        (0.0, ds),
+        np.concatenate([np.zeros(n), g]),
+        method="DOP853",
+        rtol=1e-10,
+        atol=1e-13,
+        events=vanishes,
+    )
+    if found.status != 0:
+        return None
+    return np.asarray(found.y[:n, -1], dtype=np.float64)
 
 
 def _decay(lam: FloatArray, t: float) -> FloatArray:
@@ -238,7 +363,8 @@ def trace_branch(
             round trip through Cartesian coordinates); tracing continues from
             the returned coordinates, so a resumed trace matches an
             uninterrupted one bit for bit. With ``"lqa"`` the point must have
-            a Hessian.
+            a Hessian. The LQA step also uses the change of the Hessian from
+            the previous point, so give ``start`` its Hessian.
         ds: Step size in bohr.
         n_max: Index of the last point allowed (the s limit over ``ds``).
         method: ``"lqa"`` or ``"euler"``.
@@ -261,6 +387,17 @@ def trace_branch(
         if p.index != i:
             raise ValueError(f"existing: expected index {i}, got {p.index}")
     current = points[-1] if points else start
+    previous = points[-2] if len(points) > 1 else start
+
+    def hessian_at(p: MEPPoint) -> FloatArray | None:
+        if p.hessian is not None or p.index == 0:
+            return p.hessian
+        return compute(p.index, p.x).hessian
+
+    # The Hessian of the previous point; a resumed branch asks for it again.
+    before: FloatArray | None = None
+    if method == "lqa" and 0 < current.index < n_max:
+        before = hessian_at(previous)
     while True:
         if current.index >= n_max:
             return points, "s_limit"
@@ -268,17 +405,18 @@ def trace_branch(
             return points, "minimum"
         if current.index == 0:
             x_new = np.asarray(first_x, dtype=np.float64)
+            before = start.hessian
         elif method == "lqa":
-            hessian = current.hessian
-            if hessian is None:
-                hessian = compute(current.index, current.x).hessian
+            hessian = hessian_at(current)
             if hessian is None:
                 raise ValueError("compute: LQA needs a Hessian at every point")
             sub = None if basis is None else basis(current.x)
-            dx, at_minimum = lqa_step(current.gradient, hessian, ds, sub)
+            rate = None if before is None else (hessian - before) / ds
+            dx, at_minimum = lqa_step(current.gradient, hessian, ds, sub, rate)
             if at_minimum:
                 return points, "minimum"
             x_new = current.x + dx
+            before = hessian
         else:
             x_new = current.x + euler_step(current.gradient, ds)
         new = compute(current.index + 1, x_new)

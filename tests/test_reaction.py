@@ -547,6 +547,8 @@ def exact_optimizer():
 # Engine runs before mep_reaction's path starts: the energy and Hessian of H2,
 # the energy of H, and the energy and Hessian of the transition state.
 PRE_PATH_RUNS = 5
+# A new path first computes the Hessians on the two sides of the saddle point.
+SIDE_RUNS = 2
 
 
 def mep_reaction(
@@ -887,16 +889,17 @@ def store_factory(request, tmp_path):
 def test_resume_after_interruption(store_factory):
     # Five runs characterize the species (see PRE_PATH_RUNS); the transition
     # state's Hessian run also gives the gradient the path starts from.
-    crashing = CountingEngine(fail_after=PRE_PATH_RUNS + 15)
+    crashing = CountingEngine(fail_after=PRE_PATH_RUNS + SIDE_RUNS + 15)
     with pytest.raises(RuntimeError, match="crashed"):
         mep_reaction(crashing, store_factory()).compute_mep()
-    stored = crashing.computed_coords[PRE_PATH_RUNS:]
+    stored = crashing.computed_coords[PRE_PATH_RUNS + SIDE_RUNS :]
 
     engine = CountingEngine()
     resumed = mep_reaction(engine, store_factory()).compute_mep()
     for coords in engine.computed_coords:
         assert not any(np.allclose(coords, c, rtol=0, atol=1e-9) for c in stored)
-    # Every point but the transition state and the 15 stored ones.
+    # Every point but the transition state and the 15 stored ones; the two
+    # side Hessians come from the cache.
     assert engine.calls["compute"] == len(resumed) - 1 - 15
     assert resumed == mep_reaction(LEPSEngine()).compute_mep()
 
@@ -910,6 +913,58 @@ def test_extending_the_range():
     assert engine.calls["compute"] == new == 40
     assert engine.calls["hessian"] == new
     assert wide == mep_reaction(LEPSEngine()).compute_mep(s_min=-0.4, s_max=0.4)
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+@pytest.mark.parametrize("method", ["lqa", "euler"])
+def test_resumed_and_extended_paths_equal_a_new_path(method, jobs):
+    options = {"method": method, "ds": 0.02, "hessian_every": 2}
+    if method == "lqa":
+        del options["hessian_every"]
+    whole = mep_reaction(LEPSEngine(), jobs=jobs).compute_mep(-0.4, 0.4, **options)
+    store = MemoryStore()
+    mep_reaction(LEPSEngine(), store, jobs=jobs).compute_mep(-0.1, 0.2, **options)
+    engine = CountingEngine()
+    pinned = CachedEngine(engine, store, engine_id="tests.fakes.leps.LEPSEngine")
+    extended = mep_reaction(pinned, store, jobs=jobs).compute_mep(-0.4, 0.4, **options)
+    assert extended == whole
+    stored = mep_reaction(LEPSEngine(), store).compute_mep(-0.1, 0.2, **options)
+    for coords in engine.computed_coords:
+        assert not any(np.array_equal(coords, m.coords) for m in stored.molecules)
+
+
+@pytest.mark.parametrize("masses", [None, D_MASS])
+def test_sct_converges_with_the_step_size(masses):
+    # The old straight first step and constant Hessian give 8 % and 4 %.
+    ts = None if masses is None else [masses, masses, 1.00782503223]
+    h2 = None if masses is None else [masses, masses]
+    kappa = []
+    for ds in (0.02, 0.01):
+        rxn = mep_reaction(LEPSEngine(), masses=(h2, None, ts))
+        path = rxn.compute_mep(-1.2, 1.2, ds=ds)
+        kappa.append(rxn.rates([200.0], tunneling="sct", path=path).kappa[0])
+    assert kappa[0] == pytest.approx(kappa[1], rel=0.01)
+
+
+def test_new_path_costs_two_side_hessians():
+    store = MemoryStore()
+    engine = CountingEngine()
+    rxn = mep_reaction(engine, store)
+    rxn.optimize()
+    before = engine.calls["compute"], engine.calls["hessian"]
+    path = rxn.compute_mep(-0.1, 0.1)
+    new_points = len(path) - 1
+    assert engine.calls["compute"] - before[0] == new_points + SIDE_RUNS
+    assert engine.calls["hessian"] - before[1] == new_points + SIDE_RUNS
+    again = CountingEngine()
+    assert mep_reaction(again, store).compute_mep(-0.1, 0.1) == path
+    assert sum(again.calls.values()) == 0
+
+
+def test_unconverged_saddle_point_warns(monkeypatch):
+    monkeypatch.setattr("pyvtst.core.mep._MAX_SHIFT", -1.0)
+    with pytest.warns(UserWarning, match="optimize the saddle point"):
+        mep_reaction(LEPSEngine()).compute_mep(-0.1, 0.1)
 
 
 def test_shrinking_the_range_is_free():
@@ -943,7 +998,7 @@ def test_another_engine_does_not_reuse_optimizations_or_path_points():
     assert [kind for kind, _ in rxn.optimizer.calls] == ["minimize", "saddle"]
     # The species are characterized and every point but the transition state
     # is traced again.
-    assert engine.calls["compute"] == PRE_PATH_RUNS + len(other) - 1
+    assert engine.calls["compute"] == PRE_PATH_RUNS + SIDE_RUNS + len(other) - 1
     assert len({k.rsplit("/", 2)[0] for k in store.keys("mep/")}) == 2
     assert other == path
 
@@ -1011,8 +1066,9 @@ def test_euler_hessian_spacing():
         if not h
     )
     assert np.all(np.isnan(path.zpe[~path.has_frequencies]))
-    # The two stationary-point Hessians plus one per tenth point.
-    assert engine.calls["hessian"] == 2 + 20
+    # The two stationary-point Hessians, the two side Hessians and one per
+    # tenth point.
+    assert engine.calls["hessian"] == 2 + SIDE_RUNS + 20
 
 
 def test_isotope_substitution_changes_the_path():

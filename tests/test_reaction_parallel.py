@@ -148,12 +148,9 @@ def test_euler_hessians_after_the_walk():
     engine.sequence.clear()
     rxn.compute_mep(hessian_every=2, **EULER)
     kinds = [kind for kind, _ in engine.sequence]
-    # Three points on each branch; the points with the index 2 need a Hessian.
-    assert kinds.count("gradient") == 6
-    assert kinds.count("hessian") == 2
-    assert max(i for i, k in enumerate(kinds) if k == "gradient") < min(
-        i for i, k in enumerate(kinds) if k == "hessian"
-    )
+    # Two Hessians for the first step, three points on each branch, then the
+    # Hessians of the points with the index 2.
+    assert kinds == ["hessian"] * 2 + ["gradient"] * 6 + ["hessian"] * 2
 
 
 def test_euler_with_one_job_asks_for_hessians_during_the_walk():
@@ -164,7 +161,7 @@ def test_euler_with_one_job_asks_for_hessians_during_the_walk():
     rxn.compute_mep(hessian_every=2, **EULER)
     kinds = [kind for kind, _ in engine.sequence]
     assert kinds.count("gradient") == 4
-    assert kinds.count("hessian") == 2
+    assert kinds.count("hessian") == 2 + 2  # the first step, then the points
     assert engine.most == 1
 
 

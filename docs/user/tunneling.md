@@ -195,6 +195,10 @@ from `compute_mep()`) at each usable point that has them, joins each by a
 cubic spline, and evaluates the formula above between and beyond the points.
 A path without curvature raises a `ValueError` for SCT.
 
+Use a path from the default method, `"lqa"`, for SCT. SCT is sensitive to the
+curvature near the saddle point, and an `"euler"` path is less accurate there;
+see [Steps](mep.md#2-steps).
+
 ### 6. Imaginary action and P(E)
 
 $\theta(E)$ is computed at 64 Chebyshev points between $E_0$ and
