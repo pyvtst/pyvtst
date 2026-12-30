@@ -29,6 +29,7 @@ is:
 
 - the optimization and the Hessian of each reactant, of the transition state
   and of each product;
+- the two Hessians next to the saddle point that the first step needs;
 - the two branches of the reaction path, and then the Hessians along the
   path;
 - the high-level energies of a dual-level calculation.

@@ -8,9 +8,11 @@ import scipy.optimize
 
 from pyvtst import Molecule
 from pyvtst.core.mep import (
+    HESSIAN_STEP,
     MEPPoint,
     ReactionPath,
     euler_step,
+    first_points,
     from_mass_scaled,
     lqa_step,
     orient,
@@ -147,6 +149,14 @@ def test_lqa_handles_a_zero_eigenvalue():
         lambda tau: 0.1 * np.hypot(1.0, np.exp(-tau)), 0.0, t, epsabs=1e-15
     )[0]
     assert arc == pytest.approx(0.05, abs=1e-10)
+
+
+def test_lqa_ignores_a_hessian_rate_that_removes_the_gradient():
+    # |g| = 1 - 400 s² along the step is zero at s = 0.05, before the end of the step.
+    g, h, rate = np.array([1.0, 0.0]), np.diag([1.0, 3.0]), np.diag([800.0, 0.0])
+    dx, at_minimum = lqa_step(g, h, 0.1, hessian_rate=rate)
+    assert not at_minimum
+    np.testing.assert_array_equal(dx, lqa_step(g, h, 0.1)[0])
 
 
 def test_lqa_step_in_a_subspace():
@@ -293,8 +303,8 @@ def test_resume_is_bit_identical(method):
         np.testing.assert_array_equal(a.x, b.x)
         assert a.energy == b.energy
         np.testing.assert_array_equal(a.gradient, b.gradient)
-    # LQA asks for the Hessian of the last stored point; Euler does not.
-    expected = ([7] if method == "lqa" else []) + list(range(8, 21))
+    # LQA asks for the Hessians of the last two stored points; Euler does not.
+    expected = ([6, 7] if method == "lqa" else []) + list(range(8, 21))
     assert surface.calls == expected
 
 
@@ -581,3 +591,127 @@ def test_mis_sized_curvature_is_rejected():
         make_path(curvature=(np.array([0.1, 0.2]), *CURVATURE[1:]))
     with pytest.raises(ValueError, match="point 1 has 3 components, expected none"):
         make_path(curvature=(CURVATURE[0], np.zeros(3), *CURVATURE[2:]))
+
+
+# Curvature near the saddle point, against an independent reference path
+
+
+def curved_valley(width=4.0, noise=0.0, seed=0):
+    """V = -x²/2 + x⁴/4 + width·y²/2 + 0.3x²y; ``noise`` disturbs the Hessians."""
+    rng = np.random.default_rng(seed)
+
+    def surface(x):
+        a, b = x
+        energy = -0.5 * a**2 + 0.25 * a**4 + 0.5 * width * b**2 + 0.3 * a**2 * b
+        gradient = np.array([-a + a**3 + 0.6 * a * b, width * b + 0.3 * a**2])
+        hessian = np.array([[-1.0 + 3.0 * a**2 + 0.6 * b, 0.6 * a], [0.6 * a, width]])
+        if noise:
+            error = rng.normal(scale=noise, size=(2, 2))
+            hessian = hessian + 0.5 * (error + error.T)
+        return energy, gradient, hessian
+
+    return surface
+
+
+def reference_path(width, s_end):
+    """The steepest-descent path from the saddle point, with tight tolerances."""
+    surface = curved_valley(width)
+    start = 1e-3
+    bend = -0.6 / (width + 2.0)  # d²y/ds² of the path at the saddle point
+
+    def downhill(s, x):
+        g = surface(x)[1]
+        return -g / np.linalg.norm(g)
+
+    return scipy.integrate.solve_ivp(
+        downhill,
+        (start, s_end),
+        [start, 0.5 * bend * start**2],
+        method="DOP853",
+        rtol=1e-12,
+        atol=1e-14,
+        dense_output=True,
+    ).sol
+
+
+def total_curvature(gradient, hessian):
+    norm = np.linalg.norm(gradient)
+    v = gradient / norm
+    hv = hessian @ v
+    return np.linalg.norm(hv - (v @ hv) * v) / norm
+
+
+def curvature_errors(ds, *, width=4.0, noise=0.0, seed=0, offset=0.0, s_end=0.4):
+    """Relative curvature error of each LQA point against the reference path.
+
+    ``offset`` moves the start across the path, as an optimized saddle point
+    that is not exact.
+    """
+    surface = curved_valley(width, noise, seed)
+    x0 = np.array([0.0, offset])
+    energy, gradient, hessian = surface(x0)
+    v = np.array([1.0, 0.0])
+    plus = surface(x0 + HESSIAN_STEP * v)[2]
+    minus = surface(x0 - HESSIAN_STEP * v)[2]
+    firsts, _, corrected = first_points(x0, gradient, hessian, plus, minus, v, ds)
+    assert corrected
+    points, _ = trace_branch(
+        MEPPoint(0, x0, energy, np.zeros(2), hessian),
+        firsts,
+        Surface(surface),
+        ds=ds,
+        n_max=round(s_end / ds),
+    )
+    reference = reference_path(width, s_end + ds)
+    exact = curved_valley(width)
+    errors = []
+    for p in points:
+        _, g, h = exact(reference(p.index * ds))
+        found = total_curvature(p.gradient, exact(p.x)[2])
+        errors.append(abs(found / total_curvature(g, h) - 1.0))
+    return np.array(errors)
+
+
+def test_curvature_agrees_with_the_reference_path():
+    assert curvature_errors(0.02).max() < 0.005
+
+
+def test_curvature_converges_with_the_step_size():
+    assert curvature_errors(0.02).max() > 3 * curvature_errors(0.01).max()
+
+
+def test_curvature_with_a_stiff_mode_next_to_a_flat_barrier():
+    assert curvature_errors(0.02, width=25.0).max() < 0.02
+
+
+@pytest.mark.parametrize("ds", [0.02, 0.01])
+def test_first_point_lies_on_the_curved_path(ds):
+    surface = curved_valley()
+    _, gradient, hessian = surface(np.zeros(2))
+    v = np.array([1.0, 0.0])
+    plus = surface(HESSIAN_STEP * v)[2]
+    minus = surface(-HESSIAN_STEP * v)[2]
+    first, other, _ = first_points(np.zeros(2), gradient, hessian, plus, minus, v, ds)
+    np.testing.assert_allclose(first, reference_path(4.0, ds)(ds), rtol=0, atol=1e-7)
+    np.testing.assert_allclose(other, first * [-1.0, 1.0], rtol=0, atol=1e-12)
+
+
+def test_first_point_corrects_a_remaining_gradient():
+    assert curvature_errors(0.01, offset=1e-4)[0] < 0.01
+
+
+def test_first_point_skips_the_correction_of_an_unconverged_saddle_point():
+    surface = curved_valley()
+    x0 = np.array([0.0, 0.01])
+    _, gradient, hessian = surface(x0)
+    v = np.array([1.0, 0.0])
+    plus = surface(x0 + HESSIAN_STEP * v)[2]
+    minus = surface(x0 - HESSIAN_STEP * v)[2]
+    first, _, corrected = first_points(x0, gradient, hessian, plus, minus, v, 0.02)
+    assert not corrected
+    assert first[1] == pytest.approx(x0[1], abs=1e-4)  # not moved onto the path
+
+
+def test_curvature_with_noisy_hessians():
+    worst = max(curvature_errors(0.01, noise=1e-6, seed=k).max() for k in range(5))
+    assert worst < 0.05

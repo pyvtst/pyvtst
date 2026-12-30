@@ -468,5 +468,6 @@ def test_one_run_per_mep_point(engine, fake_orca):
     path = rxn.compute_mep(s_min=-0.06, s_max=0.06, ds=0.02, method="lqa")
     new_points = len(path.molecules) - 1  # every point but the saddle point
     lines = fake_orca.keyword_lines()
-    assert sum("EnGrad Freq" in line for line in lines) == new_points
-    assert len(lines) == new_points
+    # Every point, and the two sides of the saddle point.
+    assert sum("EnGrad Freq" in line for line in lines) == new_points + 2
+    assert len(lines) == new_points + 2

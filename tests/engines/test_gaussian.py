@@ -333,8 +333,9 @@ def test_one_run_per_mep_point(engine, fake_gaussian):
     path = rxn.compute_mep(s_min=-0.06, s_max=0.06, ds=0.02, method="lqa")
     new_points = len(path.molecules) - 1  # every point but the saddle point
     routes = fake_gaussian.routes()
-    assert sum(" Freq=NoRaman " in r for r in routes) == new_points
-    assert len(routes) == new_points
+    # Every point, and the two sides of the saddle point.
+    assert sum(" Freq=NoRaman " in r for r in routes) == new_points + 2
+    assert len(routes) == new_points + 2
 
 
 EULER = {"s_min": -0.06, "s_max": 0.06, "ds": 0.02, "method": "euler"}
@@ -346,8 +347,9 @@ def test_one_run_per_euler_point_with_one_job(engine, fake_gaussian):
     fake_gaussian.reset()
     path = rxn.compute_mep(hessian_every=2, **EULER)
     routes = fake_gaussian.routes()
-    assert len(routes) == len(path.molecules) - 1
-    assert sum(" Freq=NoRaman " in r for r in routes) == 2
+    # Two more Freq jobs for the two sides of the saddle point.
+    assert len(routes) == len(path.molecules) - 1 + 2
+    assert sum(" Freq=NoRaman " in r for r in routes) == 2 + 2
 
 
 def test_two_runs_per_euler_hessian_point_in_parallel(engine, fake_gaussian):
@@ -359,7 +361,9 @@ def test_two_runs_per_euler_hessian_point_in_parallel(engine, fake_gaussian):
     new_points = len(path.molecules) - 1
     freq = [i for i, r in enumerate(routes) if " Freq=NoRaman " in r]
     force = [i for i, r in enumerate(routes) if " Freq=NoRaman " not in r]
-    # A Force job for every point, then a Freq job for each Hessian point.
+    # Two Freq jobs for the sides of the saddle point, then a Force job for
+    # every point, then a Freq job for each Hessian point.
     assert len(force) == new_points
-    assert len(freq) == 2
-    assert max(force) < min(freq)
+    assert freq[:2] == [0, 1]
+    assert len(freq) == 2 + 2
+    assert max(force) < min(freq[2:])

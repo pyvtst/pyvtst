@@ -42,12 +42,14 @@ from pyvtst.core.keys import cache_key
 from pyvtst.core.level import LevelOfTheory
 from pyvtst.core.mep import (
     COORDINATES,
+    HESSIAN_STEP,
     METHODS,
     Coordinates,
     MEPPoint,
     Method,
     ReactionPath,
     StopReason,
+    first_points,
     from_mass_scaled,
     generalized_zpe,
     mass_scale,
@@ -967,11 +969,17 @@ class Reaction:
             )
         else:
             prefix = cache_key(
-                "mep", mol0, level, method=meth, ds=step, engine=self._engine_id
+                "mep",
+                mol0,
+                level,
+                method=meth,
+                ds=step,
+                engine=self._engine_id,
             )
         scale = mass_scale(mol0)
         x0 = to_mass_scaled(mol0, mol0.coords)
-        start = MEPPoint(0, x0, ts.energy, np.zeros_like(x0))
+        ts_hessian, first = self._first_points(mol0, x0, tv, step)
+        start = MEPPoint(0, x0, ts.energy, np.zeros_like(x0), ts_hessian)
 
         # An Euler walk with several jobs asks for gradients only. The Hessians
         # come after the walk, in one group of independent calls.
@@ -1012,7 +1020,7 @@ class Reaction:
                 f"{prefix}/{branch}",
                 mol0,
                 start,
-                x0 + direction * step * tv,
+                first[direction],
                 make_compute(raw),
                 raw,
                 ds=step,
@@ -1127,6 +1135,46 @@ class Reaction:
             freq_scale=self._freq_scale,
             curvature=tuple(curvature),
         )
+
+    def _first_points(
+        self, mol0: Molecule, x0: FloatArray, tv: FloatArray, ds: float
+    ) -> tuple[FloatArray, dict[float, FloatArray]]:
+        """Return the saddle point's Hessian and the first point of each side.
+
+        Both are mass-scaled. The points need the Hessians on the two sides of
+        the saddle point along the transition vector, which cost two engine
+        calls once.
+        """
+        scale = mass_scale(mol0)
+        sides = [
+            mol0.replace(coords=from_mass_scaled(mol0, x0 + sign * HESSIAN_STEP * tv))
+            for sign in (1.0, -1.0)
+        ]
+        hessian, plus, minus = (
+            h / np.outer(scale, scale)
+            for h in self._group(
+                [partial(self._run_engine.hessian, m) for m in (mol0, *sides)]
+            )
+        )
+        first_plus, first_minus, corrected = first_points(
+            x0,
+            self._run_engine.gradient(mol0).reshape(-1) / scale,
+            hessian,
+            plus,
+            minus,
+            tv,
+            ds,
+            internal_basis(mol0),
+        )
+        if not corrected:
+            warnings.warn(
+                "MEP: the gradient that remains at the transition state is too "
+                "large to correct the first points of the path, so the curvature "
+                "near s = 0 and SCT are less accurate; optimize the saddle point "
+                "more tightly",
+                stacklevel=3,
+            )
+        return hessian, {1.0: first_plus, -1.0: first_minus}
 
     def _trace_stored(
         self,

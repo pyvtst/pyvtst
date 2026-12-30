@@ -114,7 +114,27 @@ mass-scaled coordinates and normalized, is the transition vector. Its sign is
 fixed by making the largest component positive, so the same saddle point
 always gives the same vector.
 
-The first point on each side is one step along $\pm$ the transition vector.
+The path leaves the saddle point along $\pm$ the transition vector $v$, but it
+bends away from it. The first point on each side follows this curve to third
+order in `ds`:
+
+$$
+x(\pm \mathrm{d}s) = x_0 \pm v\,\mathrm{d}s + \tfrac{1}{2} c\,\mathrm{d}s^2
+\pm \tfrac{1}{6} e\,\mathrm{d}s^3.
+$$
+
+The vectors $c$ and $e$ come from the change of the Hessian along $v$. To find
+it, PyVTST computes two more Hessians for each path, at 0.05 bohr on each side
+of the saddle point. A straight first step would miss the path by about
+10⁻⁵ bohr only, but the gradient is almost zero there, so the curvature of the
+path would be wrong at any `ds`.
+
+The optimized transition state keeps a small gradient. The first points are
+corrected for it with a Newton step to the exact saddle point; the point at
+$s = 0$ stays the optimized geometry. If this correction is longer than
+`ds`/10, it is not used, and a warning asks for a tighter optimization of the
+saddle point.
+
 Which side is the reactant side is decided from the geometry: a small step
 along each side is compared with the reactants' (and products')
 intramolecular distances. This needs the transition state's atoms in the same
@@ -128,27 +148,30 @@ Two methods take the path from one point to the next:
 
 | `method` | Step | Engine calls per point | Default `ds` |
 | --- | --- | --- | --- |
-| `"lqa"` (default) | Local quadratic approximation (Page and McIver, *J. Chem. Phys.* 88, 922 (1988)) | Energy, gradient, Hessian | 0.01 bohr |
+| `"lqa"` (default) | Local quadratic approximation, with a Hessian that changes along the step (Page and McIver, *J. Chem. Phys.* 88, 922 (1988); Page, Doubleday and McIver, *J. Chem. Phys.* 93, 5634 (1990)) | Energy, gradient, Hessian | 0.01 bohr |
 | `"euler"` | Steepest descent: $x_{n+1} = x_n - \mathrm{d}s\; g/\lvert g\rvert$ | Energy, gradient; a Hessian every `hessian_every` points (default 10) | 0.001 bohr |
 
-The **LQA** step models the surface around the current point as a quadratic,
-with the current gradient $g$ and Hessian $H$. On that model the
-steepest-descent path is known exactly: in the eigenvectors $u_i$ of $H$, with
-eigenvalues $\lambda_i$,
+The **LQA** step models the surface around the current point $x_n$ with the
+current gradient $g_n$ and Hessian $H_n$. The Hessian of the model changes
+linearly along the step, at the rate found between the last two points:
 
 $$
-x(t) = x_n - \sum_i u_i\,(u_i^\top g)\,\frac{1 - e^{-\lambda_i t}}{\lambda_i}.
+H(s) = H_n + (s - s_n)\,\frac{H_n - H_{n-1}}{\mathrm{d}s}, \qquad
+\frac{\mathrm{d}x}{\mathrm{d}s} = -\frac{g}{\lvert g\rvert}, \qquad
+\frac{\mathrm{d}g}{\mathrm{d}s} = H(s)\,\frac{\mathrm{d}x}{\mathrm{d}s}.
 $$
 
-PyVTST finds the $t$ at which the arc length along $x(t)$ equals `ds`, by
-numerical integration and root finding, and moves there. The step follows
-the curve of the valley instead of a straight line, so it stays on the
-valley floor with large steps. Translations and rotations are removed from
+PyVTST integrates these equations numerically over the arc length `ds` and
+moves to the end point. The step follows the curve of the valley instead of a
+straight line, so it stays on the valley floor with large steps. On a
+quadratic surface it is exact. Translations and rotations are removed from
 the step, so the molecule does not drift or turn.
 
 The **Euler** step goes straight along the current gradient. It needs no
 Hessian, but on a curved valley it overshoots onto the walls and zigzags
-across the floor, so it needs a much smaller `ds` for the same accuracy.
+across the floor, so it needs a much smaller `ds` for the same accuracy. Its
+curvature near the saddle point is less accurate: use `"lqa"` for
+[small-curvature tunneling](tunneling.md).
 
 ### 3. Stopping
 
@@ -248,7 +271,7 @@ point with a Hessian, and `None` elsewhere. The curvature is also `None` at
 $s = 0$, where it would need third derivatives.
 
 With PySCF a Hessian costs far more than a gradient. The default LQA path
-from −0.5 to 0.5 bohr needs 100 Hessians. Euler at its defaults also computes
+from −0.5 to 0.5 bohr needs 102 Hessians. Euler at its defaults also computes
 one Hessian every 0.01 bohr, plus ten times as many gradients; raise
 `hessian_every` when Hessians are expensive. $V_a^G$ and the frequencies exist
 only at points with a Hessian.
