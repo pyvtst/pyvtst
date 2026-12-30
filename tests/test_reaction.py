@@ -810,18 +810,22 @@ def variational_results():
         return {theory: rxn.rates(t, theory=theory) for theory in THEORIES}
 
 
+# Equal rates can differ in the last digits, and the difference depends on the platform.
+ROUNDING = 1.0 + 1e-12
+
+
 def test_icvt_and_muvt(variational_results):
     cvt, icvt, muvt = (variational_results[t] for t in ("cvt", "icvt", "muvt"))
-    assert np.all(icvt.k <= cvt.k)
-    assert np.all(muvt.k <= cvt.k)
-    assert np.all(muvt.k <= icvt.k)
+    assert np.all(icvt.k <= cvt.k * ROUNDING)
+    assert np.all(muvt.k <= cvt.k * ROUNDING)
+    assert np.all(muvt.k <= icvt.k * ROUNDING)
 
 
 def test_ordering_of_the_variational_theories(variational_results):
     tst, cvt, icvt, muvt = (variational_results[t] for t in THEORIES)
-    assert np.all(muvt.k <= icvt.k)
-    assert np.all(icvt.k <= cvt.k)
-    assert np.all(cvt.k <= tst.k)
+    assert np.all(muvt.k <= icvt.k * ROUNDING)
+    assert np.all(icvt.k <= cvt.k * ROUNDING)
+    assert np.all(cvt.k <= tst.k * ROUNDING)
 
 
 def test_icvt_and_muvt_details(variational_results):
