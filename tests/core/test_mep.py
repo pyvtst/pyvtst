@@ -151,6 +151,14 @@ def test_lqa_handles_a_zero_eigenvalue():
     assert arc == pytest.approx(0.05, abs=1e-10)
 
 
+def test_lqa_ignores_a_hessian_rate_that_removes_the_gradient():
+    # |g| = 1 - 400 s² along the step is zero at s = 0.05, before the end of the step.
+    g, h, rate = np.array([1.0, 0.0]), np.diag([1.0, 3.0]), np.diag([800.0, 0.0])
+    dx, at_minimum = lqa_step(g, h, 0.1, hessian_rate=rate)
+    assert not at_minimum
+    np.testing.assert_array_equal(dx, lqa_step(g, h, 0.1)[0])
+
+
 def test_lqa_step_in_a_subspace():
     a = np.diag([1.0, 3.0, 0.0])
     basis = np.eye(3)[:, :2]
