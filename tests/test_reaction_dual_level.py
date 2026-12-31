@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 
 from pyvtst import Molecule, Reaction
-from pyvtst.core.dual_level import dual_level_point
+from pyvtst.core.dual_level import dual_level_point, mapped_coordinate
 from pyvtst.core.rates import cvt_rate, tst_rate
+from pyvtst.core.tension_spline import TensionSpline
 from pyvtst.core.units import CM1_TO_HARTREE, HARTREE_TO_KCAL_PER_MOL
 from pyvtst.engines import CachedEngine
 from pyvtst.reaction import THEORIES, TUNNELING
@@ -300,6 +301,23 @@ def test_repeated_calculation_makes_no_calls():
     quiet_rates(reaction(ll, hl, store=store), 300, theory="cvt")
     assert ll.calls == {}
     assert hl.calls == {}
+
+
+def test_the_curve_is_calculated_from_stored_energies():
+    store = MemoryStore()
+    first = reaction(CallCounter(LEPSEngine()), hl_engine(), store=store)
+    quiet_rates(first, 300, theory="cvt")
+    ll, hl = CallCounter(LEPSEngine()), hl_engine()
+    rxn = reaction(ll, hl, store=store)
+    dual = quiet_rates(rxn, 300, theory="cvt").dual_level
+    path = rxn.dual_level_path()
+    assert ll.calls == {}
+    assert hl.calls == {}
+    spline = TensionSpline(dual.nodes_z, dual.nodes_dv)
+    z = mapped_coordinate(path.s, dual.s0, dual.L)
+    np.testing.assert_allclose(
+        path.energies - rxn.compute_mep().energies, spline(z), rtol=0, atol=1e-12
+    )
 
 
 def test_reuse_of_a_single_level_store():

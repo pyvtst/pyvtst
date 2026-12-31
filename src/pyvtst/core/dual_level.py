@@ -7,8 +7,9 @@ goes on the mapped coordinate
 
     z(s) = (2/π) arctan((s - s0)/L),
 
-with the reactants at z = -1 and the products at z = +1, and a cubic Hermite
-spline in z interpolates it. The corrected path energy is E_LL(s) + ΔV(z(s)).
+with the reactants at z = -1 and the products at z = +1, and a spline under
+tension in z interpolates it (:mod:`pyvtst.core.tension_spline`). The corrected
+path energy is E_LL(s) + ΔV(z(s)).
 
 Method: Y.-Y. Chuang, J. C. Corchado and D. G. Truhlar, J. Phys. Chem. A 103,
 1140 (1999).
@@ -24,10 +25,10 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
-import scipy.interpolate
 
 from pyvtst.core.mep import ReactionPath
 from pyvtst.core.stationary import StationaryPoint
+from pyvtst.core.tension_spline import TensionSpline
 from pyvtst.core.units import AMU_TO_ME, CM1_TO_HARTREE
 
 FloatArray = npt.NDArray[np.float64]
@@ -212,19 +213,6 @@ def mapped_coordinate(s: npt.ArrayLike, s0: float, length: float) -> FloatArray:
     return np.asarray(z, dtype=np.float64)
 
 
-def hermite_slopes(z: npt.ArrayLike, y: npt.ArrayLike) -> FloatArray:
-    """Hermite slopes: the mean of the two adjacent secants at an interior
-    node, the one adjacent secant at an end node."""
-    z_arr = np.asarray(z, dtype=np.float64)
-    y_arr = np.asarray(y, dtype=np.float64)
-    secants = np.diff(y_arr) / np.diff(z_arr)
-    slopes = np.empty_like(y_arr)
-    slopes[0] = secants[0]
-    slopes[-1] = secants[-1]
-    slopes[1:-1] = 0.5 * (secants[:-1] + secants[1:])
-    return slopes
-
-
 @dataclass(frozen=True, eq=False)
 class ISPECorrection:
     """The interpolated correction ΔV(s) = E_HL - E_LL along a path.
@@ -252,19 +240,15 @@ class ISPECorrection:
         object.__setattr__(self, "nodes_s", _frozen(self.nodes_s))
         object.__setattr__(self, "nodes_z", z)
         object.__setattr__(self, "nodes_dv", dv)
-        object.__setattr__(
-            self,
-            "_spline",
-            scipy.interpolate.CubicHermiteSpline(z, dv, hermite_slopes(z, dv)),
-        )
+        object.__setattr__(self, "_spline", TensionSpline(z, dv))
 
     def z(self, s: npt.ArrayLike) -> FloatArray:
         """The mapped coordinate of ``s``."""
         return mapped_coordinate(s, self.s0, self.length)
 
     def __call__(self, s: npt.ArrayLike) -> FloatArray:
-        spline: scipy.interpolate.CubicHermiteSpline = self._spline  # type: ignore[attr-defined]
-        return np.asarray(spline(self.z(s)), dtype=np.float64)
+        spline: TensionSpline = self._spline  # type: ignore[attr-defined]
+        return spline(self.z(s))
 
 
 def ispe_correction(

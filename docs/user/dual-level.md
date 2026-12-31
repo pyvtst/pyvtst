@@ -66,7 +66,7 @@ $$
 
 The HL energy is known only at a few geometries: the reactants, the
 transition state, the products and the selected path points. These are the
-*nodes*. A cubic Hermite spline connects the nodes. It uses the mapped
+*nodes*. A spline under tension connects the nodes. It uses the mapped
 coordinate
 
 $$
@@ -76,6 +76,21 @@ $$
 The map sends $s = -\infty$ to $z = -1$ and $s = +\infty$ to $z = +1$. The
 reactants and the products are the nodes at the two ends. Each of them holds
 the sum of $\Delta V$ over its species.
+
+### The curve between the nodes
+
+The curve passes through every node, and its first and second derivatives are
+continuous. Each interval between two nodes has a tension factor $\sigma$. With
+$\sigma = 0$ the curve on the interval is a cubic polynomial, and with a large
+$\sigma$ it is close to a straight line. PyVTST uses the smallest $\sigma$ that
+keeps the shape of the nodes: where they rise or fall, the curve does the same,
+and where they are convex or concave, so is the curve. This prevents most of the
+false maxima and minima that a plain cubic spline makes near a steep step. The
+method is that of R. J. Renka, SIAM J. Sci. Stat. Comput. 8, 393 (1987), and
+ACM Trans. Math. Softw. 19, 81 (1993). There is nothing to set.
+
+Between the nodes the correction is an estimate. Add high-level points near the
+maximum of the corrected path until the rate constant no longer changes.
 
 ### The values of s0 and L
 
