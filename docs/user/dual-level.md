@@ -31,7 +31,9 @@ print(cvt.dual_level.barrier_ll_kcal, cvt.dual_level.barrier_hl_kcal)
 
 All theories and all tunneling methods accept a high level. `result.barrier_kcal`
 is the HL barrier. `result.dual_level` holds the LL and HL energies, both
-barriers, and the ISPE nodes with `s0` and `L`.
+barriers, and the ISPE nodes with `s0` and `L`. It also holds `s_tst` and
+`v_max_kcal`, which [Conventional TST on a corrected path](#tst-on-a-corrected-path)
+explains.
 
 Two arguments of `rates()` control the correction for a calculation that needs
 a path (CVT, ICVT, µVT, ZCT and SCT):
@@ -129,6 +131,40 @@ If the HL energy is the LL energy plus a constant for each atom, $\Delta V$ is
 the same constant at every node, because the number of atoms does not change
 in the reaction. The correction then changes no barrier and no rate constant.
 The tests check this limit to a relative $10^{-10}$.
+
+(tst-on-a-corrected-path)=
+## Conventional TST on a corrected path
+
+The LL transition state is not always the top of the corrected profile. The
+correction can move the maximum of $V_\mathrm{MEP}$ to the reactant side or to
+the product side. A TST rate constant at the LL saddle point is then much too
+large.
+
+For a calculation that needs a path, the conventional TST rate constant `k_tst`
+is the generalized TST rate constant at $s_\mathrm{max}$, the maximum of the
+corrected $V_\mathrm{MEP}$. When the highest path point is the transition
+state, $s_\mathrm{max} = 0$, and `k_tst` is the ordinary conventional TST value.
+With `theory="tst"` and ZCT or SCT, the transmission coefficient refers to the
+same $s_\mathrm{max}$.
+
+When $s_\mathrm{max}$ is not 0, `rates()` warns and gives its position and
+energy. A variational theory is then the better choice: it looks for the
+highest free energy, not only the highest potential energy, at each
+temperature.
+
+`result.dual_level.s_tst` is $s_\mathrm{max}$ in bohr, and
+`result.dual_level.v_max_kcal` is the corrected $V_\mathrm{MEP}$ there, relative
+to the reactants. The report file of an input file prints both with the ISPE
+nodes:
+
+```text
+conventional TST dividing surface: s = ... bohr
+maximum of the corrected V_MEP: ... kcal/mol above the reactants
+```
+
+A calculation without a path (TST with no, Wigner or Eckart tunneling) has no
+corrected profile. It uses the LL saddle point, `s_tst` is 0 and `v_max_kcal`
+is `None`.
 
 ## What the high level computes
 

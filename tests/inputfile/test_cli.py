@@ -249,7 +249,11 @@ def test_dual_level_report(write, tmp_path):
     assert ispe < table
     assert f"s0 = {dual.correction.s0:.6f} bohr" in rates_text[ispe]
     assert f"L = {dual.correction.length:.6f} bohr" in rates_text[ispe]
-    nodes = rates_text[ispe + 2 : table]
+    assert rates_text[ispe + 1] == (
+        f"conventional TST dividing surface: s = {dual.s_tst:.4f} bohr"
+    )
+    assert f"{dual.v_max_kcal:.4f} kcal/mol above the reactants" in rates_text[ispe + 2]
+    nodes = rates_text[ispe + 4 : table]
     assert sum(bool(line.strip()) for line in nodes) == 9
     assert report.rstrip().splitlines()[-1] == "pyvtst finished normally"
 

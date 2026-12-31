@@ -2,15 +2,25 @@
 
 import itertools
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.interpolate import CubicSpline
 
 from pyvtst import Molecule, Reaction
-from pyvtst.core.dual_level import dual_level_point, mapped_coordinate
-from pyvtst.core.rates import cvt_rate, tst_rate
+from pyvtst.core.dual_level import (
+    corrected_maximum,
+    dual_level_point,
+    mapped_coordinate,
+)
+from pyvtst.core.rates import cvt_rate, generalized_rate_at, tst_rate
 from pyvtst.core.tension_spline import TensionSpline
-from pyvtst.core.units import CM1_TO_HARTREE, HARTREE_TO_KCAL_PER_MOL
+from pyvtst.core.units import (
+    BOLTZMANN_AU,
+    CM1_TO_HARTREE,
+    HARTREE_TO_KCAL_PER_MOL,
+)
 from pyvtst.engines import CachedEngine
 from pyvtst.reaction import THEORIES, TUNNELING
 from pyvtst.stores import MemoryStore
@@ -47,6 +57,17 @@ def reaction(engine=None, high_level=None, *, products=True, store=None, **kw):
 
 def hl_engine(**kw):
     return CallCounter(LEPSEngine(k=HL_K, **kw))
+
+
+def thinned(path, keep):
+    """``path`` without the frequencies and curvature of the points not kept."""
+    frequencies = tuple(
+        f if k else None for f, k in zip(path.frequencies, keep, strict=True)
+    )
+    curvature = tuple(
+        c if k else None for c, k in zip(path.curvature, keep, strict=True)
+    )
+    return replace(path, frequencies=frequencies, curvature=curvature)
 
 
 def quiet_rates(rxn, *args, **kwargs):
@@ -353,6 +374,139 @@ def test_ispe_nodes():
     assert dual.L > 0
     single = quiet_rates(reaction(), 300, theory="cvt")
     assert result.table().splitlines()[0] == single.table().splitlines()[0]
+
+
+# --- Conventional TST at the corrected maximum --------------------------------
+
+SHIFTED = "maximum of the corrected V_MEP"
+
+
+class TiltedLEPS(LEPSEngine):
+    """LEPS plus ``tilt * tanh(r12 - r23)`` for three atoms in a line.
+
+    With a negative tilt the correction falls from the reactant side to the
+    product side. Atoms and diatomics keep their LEPS energies.
+    """
+
+    def __init__(self, tilt):
+        super().__init__()
+        self._tilt = tilt
+        self._level = replace(self.level, options=(("tilt", tilt),))
+
+    def _surface(self, mol):
+        energy, gradient = super()._surface(mol)
+        if mol.n_atoms == 3:
+            x = mol.coords
+            d = np.linalg.norm(x[0] - x[1]) - np.linalg.norm(x[1] - x[2])
+            energy += self._tilt * np.tanh(d)
+        return energy, gradient
+
+
+def caught_rates(rxn, *args, **kwargs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = rxn.rates(*args, **kwargs)
+    return result, [str(w.message) for w in caught if SHIFTED in str(w.message)]
+
+
+def expected_k_tst(rxn, path, s):
+    """k^GT(T, s) from a cubic spline of ln k^GT through the path points."""
+    h2, h, ts, *_ = hl_points(rxn)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cvt = cvt_rate([h2, h], path, T, ts.imag_threshold)
+    return np.exp(CubicSpline(cvt.s, cvt.ln_k_gt, axis=1)(s))
+
+
+def test_tst_at_the_corrected_maximum():
+    rxn = reaction(high_level=TiltedLEPS(-0.004))
+    result, shifted = caught_rates(rxn, T, tunneling="zct")
+    path = rxn.dual_level_path()
+    s_max, v_max = corrected_maximum(path)
+    assert s_max < -0.05
+    dual = result.dual_level
+    assert dual.s_tst == s_max
+    assert dual.v_max_kcal == v_max * HARTREE_TO_KCAL_PER_MOL
+    np.testing.assert_allclose(
+        result.k_tst, expected_k_tst(rxn, path, s_max), rtol=1e-8
+    )
+    np.testing.assert_allclose(result.k, result.k_tst * result.kappa, rtol=1e-14)
+    pt = result.path_tunneling
+    v_at = CubicSpline(pt.s, pt.v_ag)(s_max)
+    cag = np.exp(-(pt.v_max - v_at) / (BOLTZMANN_AU * T))
+    np.testing.assert_allclose(pt.kappa_cag, cag, rtol=1e-10)
+    assert len(shifted) == 1
+    assert f"{s_max:+.4f}" in shifted[0]
+    assert "variational theory" in shifted[0]
+
+
+def test_interpolated_tst_rate_equals_the_rate_at_a_path_point():
+    rxn = reaction(high_level=TiltedLEPS(-0.004))
+    path = rxn.dual_level_path()
+    s_max, _ = corrected_maximum(path)
+    points = rxn._dual_level_points()
+    reactants, threshold = points.reactants, points.ts.imag_threshold
+    # Take the point next to s_max out, then interpolate to where it was.
+    i = int(np.argmin(np.abs(path.s - s_max)))
+    at = float(path.s[i])
+    keep = np.arange(path.s.size) != i
+    between = generalized_rate_at(reactants, thinned(path, keep), T, at, threshold)
+    on_point = generalized_rate_at(reactants, path, T, at, threshold)
+    assert between is not None
+    assert on_point is not None
+    np.testing.assert_allclose(between, on_point, rtol=1e-4)
+
+
+def test_variational_theory_reports_the_shifted_tst_rate():
+    rxn = reaction(high_level=TiltedLEPS(-0.004))
+    result, shifted = caught_rates(rxn, T, theory="cvt", tunneling="sct")
+    path = rxn.dual_level_path()
+    s_max = result.dual_level.s_tst
+    assert s_max < -0.05
+    np.testing.assert_allclose(
+        result.k_tst, expected_k_tst(rxn, path, s_max), rtol=1e-8
+    )
+    assert np.all(result.cvt.k <= result.k_tst * (1 + 1e-6))
+    assert len(shifted) == 1
+
+
+def test_maximum_at_the_saddle_point_keeps_conventional_tst():
+    rxn = reaction(high_level=hl_engine())
+    result, shifted = caught_rates(rxn, T, tunneling="zct")
+    h2, h, ts, *_ = hl_points(rxn)
+    np.testing.assert_array_equal(result.k_tst, tst_rate([h2, h], ts, T).k)
+    assert result.dual_level.s_tst == 0.0
+    assert result.dual_level.v_max_kcal is not None
+    assert shifted == []
+
+
+def test_no_path_has_no_corrected_maximum():
+    result, shifted = caught_rates(
+        reaction(high_level=TiltedLEPS(-0.004)), T, tunneling="eckart"
+    )
+    assert result.dual_level.s_tst == 0.0
+    assert result.dual_level.v_max_kcal is None
+    assert shifted == []
+
+
+def test_maximum_outside_the_usable_points_stays_at_the_saddle_point(monkeypatch):
+    monkeypatch.setattr(
+        "pyvtst.reaction.generalized_rate_at", lambda *args, **kwargs: None
+    )
+    rxn = reaction(high_level=TiltedLEPS(-0.004))
+    result, shifted = caught_rates(rxn, T, tunneling="zct")
+    points = rxn._dual_level_points()
+    expected = tst_rate(points.reactants, points.ts, T).k
+    np.testing.assert_array_equal(result.k_tst, expected)
+    assert result.dual_level.s_tst == 0.0
+    assert "stays at the transition state" in shifted[0]
+
+
+def test_rate_outside_the_path_is_none():
+    rxn = reaction(high_level=hl_engine())
+    path = rxn.dual_level_path()
+    h2, h, ts, *_ = hl_points(rxn)
+    assert generalized_rate_at([h2, h], path, T, 9.0, ts.imag_threshold) is None
 
 
 # --- Electronic levels --------------------------------------------------------

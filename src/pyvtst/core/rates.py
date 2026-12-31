@@ -17,6 +17,7 @@ from typing import cast
 
 import numpy as np
 import numpy.typing as npt
+import scipy.interpolate
 from scipy import constants as sc
 
 from pyvtst.core.mep import ReactionPath
@@ -278,6 +279,36 @@ def cvt_rate(
     )
 
 
+def generalized_rate_at(
+    reactants: Sequence[StationaryPoint],
+    path: ReactionPath,
+    T: npt.ArrayLike,
+    s: float,
+    imag_threshold: float = DEFAULT_IMAG_THRESHOLD,
+    optical_factor: float = 1.0,
+) -> FloatArray | None:
+    """k^GT(T, s) at any s of the path, as for :func:`cvt_rate`.
+
+    ln k^GT is interpolated by a cubic spline through the usable points; a
+    point left out gives no warning. Returns ``None`` when ``s`` is not at or
+    between usable points.
+    """
+    reactants, t = _check_reactants(reactants, T)
+    points, ln_si, _ = _generalized_si(
+        reactants,
+        path,
+        t,
+        imag_threshold,
+        "generalized TST",
+        _ln_optical(optical_factor),
+        warn=False,
+    )
+    if points.size < 2 or not points[0] <= s <= points[-1]:
+        return None
+    ln_k = scipy.interpolate.CubicSpline(points, ln_si, axis=1)(s)
+    return np.asarray(np.exp(_to_reported_units(ln_k, len(reactants))[0]))
+
+
 def _check_reactants(
     reactants: Sequence[StationaryPoint], T: npt.ArrayLike
 ) -> tuple[tuple[StationaryPoint, ...], FloatArray]:
@@ -384,6 +415,8 @@ def _generalized_si(
     imag_threshold: float,
     label: str,
     ln_optical: float = 0.0,
+    *,
+    warn: bool = True,
 ) -> tuple[FloatArray, FloatArray, list[int]]:
     """s, ln k^GT in molecule-based SI units, and indices of the usable points.
 
@@ -393,7 +426,7 @@ def _generalized_si(
     usable = usable_points(
         path,
         imag_threshold,
-        warn=(label, "the variational search"),
+        warn=(label, "the variational search") if warn else None,
         stacklevel=3,
     )
     if not usable:

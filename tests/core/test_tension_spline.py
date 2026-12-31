@@ -18,8 +18,9 @@ def test_nodes_are_exact():
 def test_smooth_at_the_nodes():
     spline = TensionSpline(X, ROUGH)
     for order in (1, 2):
-        left = spline(X[1:-1] - 1e-9, order)
-        right = spline(X[1:-1] + 1e-9, order)
+        # A large factor changes the derivatives quickly next to a node.
+        left = spline(X[1:-1] - 1e-11, order)
+        right = spline(X[1:-1] + 1e-11, order)
         np.testing.assert_allclose(left, right, rtol=1e-6, atol=1e-6)
 
 
@@ -135,3 +136,59 @@ def test_edge_cases(x, y):
 def test_invalid_nodes(x, y):
     with pytest.raises(ValueError, match=r"^x"):
         TensionSpline(x, y)
+
+
+@pytest.mark.parametrize("tension", [31.0, 60.0, 85.0])
+def test_large_tension_forms_equal_the_hyperbolic_forms(tension):
+    spline = TensionSpline(X, ROUGH, tension=tension)
+    i = 3
+    h = X[i + 1] - X[i]
+    y1, y2 = ROUGH[i : i + 2]
+    g1, g2 = h * spline.slopes[i : i + 2] - (y2 - y1)
+    p = 1 - tension / np.sinh(tension)
+    q = tension / np.tanh(tension) - 1
+    m1 = -(q * g1 + p * g2) / (q**2 - p**2)
+    m2 = (p * g1 + q * g2) / (q**2 - p**2)
+    t = np.linspace(0.01, 0.99, 50)
+
+    def ratio(u, function):
+        return function(tension * u) / np.sinh(tension)
+
+    expected = {
+        0: (1 - t) * y1
+        + t * y2
+        + m1 * (ratio(1 - t, np.sinh) - (1 - t))
+        + m2 * (ratio(t, np.sinh) - t),
+        1: (
+            y2
+            - y1
+            - m1 * (tension * ratio(1 - t, np.cosh) - 1)
+            + m2 * (tension * ratio(t, np.cosh) - 1)
+        )
+        / h,
+        2: tension**2 * (m1 * ratio(1 - t, np.sinh) + m2 * ratio(t, np.sinh)) / h**2,
+    }
+    for order, values in expected.items():
+        np.testing.assert_allclose(
+            spline(X[i] + h * t, order), values, rtol=1e-12, atol=1e-12
+        )
+
+
+def test_largest_tension_is_finite():
+    with np.errstate(over="raise", invalid="raise", divide="raise"):
+        spline = TensionSpline(X, ROUGH, tension=MAX_TENSION)
+        x = np.linspace(X[1], X[2], 100)
+        for order in (0, 1, 2):
+            assert np.all(np.isfinite(spline(x, order)))
+    line = np.interp(x, X, ROUGH)
+    assert np.max(np.abs(spline(x) - line)) < 0.01 * abs(ROUGH[2] - ROUGH[1])
+
+
+def test_automatic_tension_reaches_the_largest_value_without_overflow():
+    # A flat interval next to a steep one needs the largest factor.
+    x = np.array([0.0, 1.0, 2.0, 3.0])
+    y = np.array([0.0, 0.0, 1.0, 2.0])
+    with np.errstate(over="raise", invalid="raise", divide="raise"):
+        spline = TensionSpline(x, y)
+        assert np.all(np.isfinite(spline(np.linspace(0.0, 3.0, 301))))
+    assert spline.tensions.max() == MAX_TENSION

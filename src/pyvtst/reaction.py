@@ -10,7 +10,7 @@ import threading
 import warnings
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Literal, TypeVar, cast
 
@@ -24,6 +24,7 @@ from pyvtst.core.dual_level import (
     ISPECorrection,
     check_points,
     check_range,
+    corrected_maximum,
     dual_level_path,
     dual_level_point,
     ispe_correction,
@@ -64,6 +65,7 @@ from pyvtst.core.path_tunneling import PathTunnelingResult, path_tunneling
 from pyvtst.core.rates import (
     CVTResult,
     cvt_rate,
+    generalized_rate_at,
     optical_factor,
     path_degeneracy,
     tst_rate,
@@ -135,7 +137,9 @@ class RateResult:
             for ``"tst"``, and the variational rate constants (``cvt.k``,
             ``icvt.k`` or ``muvt.k``) times ``kappa`` otherwise.
         k_tst: Conventional TST rate constants without tunneling, for any
-            theory, so ``cvt.k / k_tst`` is the variational effect.
+            theory, so ``cvt.k / k_tst`` is the variational effect. For a
+            dual-level calculation with a path, the dividing surface is at the
+            maximum of the corrected V_MEP, ``dual_level.s_tst``.
         kappa: Tunneling transmission coefficients (all 1 without tunneling).
             For ``"zct"`` and ``"sct"``, ``path_tunneling.kappa``.
         theory: The rate theory, ``"tst"``, ``"cvt"``, ``"icvt"`` or
@@ -158,7 +162,8 @@ class RateResult:
             path, and P(E). ``None`` for the other tunneling corrections.
         dual_level: With a high-level engine, the LL and HL levels, the LL
             and HL energies of every species, both barriers and, for a
-            calculation that uses a path, the ISPE nodes, s0 and L. ``None``
+            calculation that uses a path, the ISPE nodes, s0, L, s_tst and the
+            maximum of the corrected V_MEP. ``None``
             without a high level. ``barrier_kcal`` is then the HL barrier.
 
     All arrays have one value per temperature and are read-only.
@@ -268,6 +273,22 @@ def check_jobs(jobs: object) -> int:
     if isinstance(jobs, bool) or not isinstance(jobs, numbers.Integral) or jobs < 1:
         raise ValueError(f"jobs: must be an integer of at least 1, got {jobs!r}")
     return int(jobs)
+
+
+def _warn_shifted_maximum(s_max: float, above_ts: float, *, usable: bool) -> None:
+    """Say where the corrected maximum is, and where ``k_tst`` is evaluated."""
+    then = (
+        "conventional TST (k_tst) is evaluated there"
+        if usable
+        else "no usable path points surround it, so conventional TST (k_tst) "
+        "stays at the transition state"
+    )
+    warnings.warn(
+        f"dual level: the maximum of the corrected V_MEP is at s = {s_max:+.4f} "
+        f"bohr, {above_ts:.2f} kcal/mol above its value at the transition state; "
+        f"{then}; a variational theory (cvt, icvt or muvt) is recommended",
+        stacklevel=3,
+    )
 
 
 class Reaction:
@@ -531,8 +552,12 @@ class Reaction:
                 low-level barrier and imaginary frequency.
 
         With a high-level engine, the stationary points carry HL electronic
-        energies (at the LL geometries, with LL frequencies), so the TST rate,
-        the barrier and the Eckart barriers are HL. A calculation that needs
+        energies (at the LL geometries, with LL frequencies), so the TST rate
+        without a path, the barrier and the Eckart barriers are HL. With a
+        path, the conventional TST rate ``k_tst`` is the generalized rate at
+        s_max, the maximum of the corrected V_MEP, and ZCT and SCT for
+        conventional TST refer to s_max; a warning says so when s_max is not
+        the transition state. A calculation that needs
         a path uses the LL path with its energies corrected by interpolated
         single-point energies (ISPE): ΔV = E_HL - E_LL at the reactants,
         the products, the transition state and the ``high_level_points`` is
@@ -570,11 +595,33 @@ class Reaction:
         muvt = None
         pt = None
         correction: ISPECorrection | None = None
+        k_tst = np.array(tst.k)
+        s_tst = 0.0
+        v_max_kcal = None
         if needs_path:
             path = self._checked_path(path)
             if self.high_level is not None:
                 correction = self._correction(path, high_level_points, ispe_range)
                 path = self._corrected_path(path, correction)
+                s_max, v_max = corrected_maximum(path)
+                v_max_kcal = v_max * HARTREE_TO_KCAL_PER_MOL
+                if s_max != 0.0:
+                    k_at = generalized_rate_at(
+                        points.reactants,
+                        path,
+                        t,
+                        s_max,
+                        points.ts.imag_threshold,
+                        optical_factor=factor,
+                    )
+                    at_ts = float(path.v_mep[path.ts_index])
+                    _warn_shifted_maximum(
+                        s_max,
+                        (v_max - at_ts) * HARTREE_TO_KCAL_PER_MOL,
+                        usable=k_at is not None,
+                    )
+                    if k_at is not None:
+                        k_tst, s_tst = k_at, s_max
         if theory in VARIATIONAL:
             path = cast(ReactionPath, path)
             threshold = points.ts.imag_threshold
@@ -611,7 +658,7 @@ class Reaction:
                 v2 = zpe_energy(points.ts) - sum(zpe_energy(p) for p in points.products)
             kappa = eckart(v1, v2, nu, t)
         elif tunneling in PATH_TUNNELING:
-            s_ref: FloatArray | float | None = 0.0
+            s_ref: FloatArray | float | None = s_tst
             if cvt is not None:
                 s_ref = cvt.s_star
             elif theory in ("icvt", "muvt"):
@@ -631,7 +678,6 @@ class Reaction:
             kappa = np.array(pt.kappa)
         else:
             kappa = np.ones_like(t)
-        k_tst = np.array(tst.k)
         k_theory = k_tst
         for detail in (cvt, icvt, muvt):
             if detail is not None:
@@ -641,7 +687,11 @@ class Reaction:
             a.flags.writeable = False
         dual = None
         if self.high_level is not None:
-            dual = self._dual_level_result(ll_points, points, correction)
+            dual = replace(
+                self._dual_level_result(ll_points, points, correction),
+                s_tst=s_tst,
+                v_max_kcal=v_max_kcal,
+            )
         return RateResult(
             T=t,
             k=k,

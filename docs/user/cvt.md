@@ -253,8 +253,10 @@ result = rxn.rates([300, 500, 1000], theory="cvt", path=path)
 ```
 
 `result.k_tst` stays the conventional TST rate, so `result.cvt.k /
-result.k_tst` is the variational effect, at most 1. `result.cvt` also holds
-the path points used (`s`), $k^\mathrm{GT}(T, s)$ (`k_gt`) and
+result.k_tst` is the variational effect, at most 1. In a dual-level
+calculation, `k_tst` is taken at the maximum of the corrected energy; see
+[Conventional TST on a corrected path](#tst-on-a-corrected-path). `result.cvt`
+also holds the path points used (`s`), $k^\mathrm{GT}(T, s)$ (`k_gt`) and
 $\Delta G^\mathrm{GT,\circ}(T, s)$ at the 1 bar standard state (`delta_g`,
 hartree). Wigner and Eckart κ(T) are the saddle-point values in every
 theory; ZCT and SCT follow the path.

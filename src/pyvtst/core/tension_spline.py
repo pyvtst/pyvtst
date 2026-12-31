@@ -26,7 +26,8 @@ sigma = 0). It is limited to the sign of the first secant slope and to 3 times
 its magnitude.
 
 **Tension factors.** Each one is the smallest that keeps the shape of the
-data on its interval, and at most 85:
+data on its interval, and at most 985, a limit large enough that the iteration
+of slopes and factors converges:
 
 - convex or concave data (s between d1 and d2): m1 and m2 have the same sign,
   that is q/p ≥ max(abs(g1), abs(g2))/min(abs(g1), abs(g2));
@@ -37,6 +38,9 @@ The slopes depend on the tension factors and the reverse. Both are calculated
 in turn, and a factor never decreases. The iteration stops when no factor
 increases, or when no slope at an interior node changes by more than 1 %. The
 shape is then kept to within that step.
+
+For large factors the hyperbolic functions are written with exp(-sigma), so
+that no term overflows.
 
 R. J. Renka, SIAM J. Sci. Stat. Comput. 8, 393 (1987), and ACM Trans. Math.
 Softw. 19, 81 (1993).
@@ -53,11 +57,12 @@ import scipy.optimize
 
 FloatArray = npt.NDArray[np.float64]
 
-MAX_TENSION = 85.0
-"""Upper limit of a tension factor; sinh(85) is about 4e36."""
+MAX_TENSION = 985.0
+"""Upper limit of a tension factor; sinh of it is not a finite double."""
 
 _CUBIC = 1e-6  # below this sigma the cubic is equal to the tension form
 _SERIES = 0.5  # below this argument, series prevent a loss of digits
+_LARGE = 30.0  # above this sigma, sinh and cosh are written with exp(-sigma)
 _SLOPE_CHANGE = 0.01  # stop rule of the iteration (Renka)
 _MAX_ITERATIONS = 99
 
@@ -74,6 +79,10 @@ def _pq(sigma: float) -> tuple[float, float]:
     """p = -phi'(0) and q = phi'(1)."""
     if sigma < _CUBIC:
         return 1.0, 2.0
+    if sigma > _LARGE:
+        rest = float(-np.expm1(-2 * sigma))  # 2 exp(-sigma) sinh(sigma)
+        p = 1.0 - 2 * sigma * float(np.exp(-sigma)) / rest
+        return p, sigma * (2.0 - rest) / rest - 1.0
     sinh = float(np.sinh(sigma))
     p = float(_sinh_minus_x(sigma)) / sinh
     if sigma < _SERIES:
@@ -94,6 +103,12 @@ def _phi(t: FloatArray, sigma: float, order: int) -> FloatArray:
     """phi(t) or its derivative of the given order."""
     if sigma < _CUBIC:
         return np.asarray([t**3 - t, 3 * t**2 - 1, 6 * t][order])
+    if sigma > _LARGE:
+        scale = np.exp(-sigma * (1 - t)) / -np.expm1(-2 * sigma)
+        if order == 1:  # sigma cosh(sigma t)/sinh(sigma) - 1
+            return np.asarray(sigma * scale * (1 + np.exp(-2 * sigma * t)) - 1)
+        ratio = scale * -np.expm1(-2 * sigma * t)  # sinh(sigma t)/sinh(sigma)
+        return np.asarray(ratio - t if order == 0 else sigma**2 * ratio)
     sinh = np.sinh(sigma)
     if order == 0:
         return np.asarray((_sinh_minus_x(sigma * t) - t * _sinh_minus_x(sigma)) / sinh)
@@ -167,8 +182,9 @@ def _monotonic_tension(h: float, delta: float, d1: float, d2: float) -> float:
         if sigma < _CUBIC:
             t = m1 / (m1 - m2)
         else:
-            r = -m1 / m2
-            t = np.log((1 + r * np.exp(sigma)) / (1 + r * np.exp(-sigma)))
+            # ln[(1 + r exp(sigma))/(1 + r exp(-sigma))]/(2 sigma), r = -m1/m2
+            ln_r = np.log(-m1 / m2)
+            t = np.logaddexp(0, ln_r + sigma) - np.logaddexp(0, ln_r - sigma)
             t /= 2 * sigma
         at = np.array(t)
         inner = delta - m1 * _phi(1 - at, sigma, 1) + m2 * _phi(at, sigma, 1)  # h H'(t)

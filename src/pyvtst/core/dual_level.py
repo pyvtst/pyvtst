@@ -20,13 +20,17 @@ from __future__ import annotations
 import copy
 import math
 import numbers
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
 import numpy.typing as npt
+import scipy.interpolate
+import scipy.optimize
 
 from pyvtst.core.mep import ReactionPath
+from pyvtst.core.rates import path_end_name, widen_hint
 from pyvtst.core.stationary import StationaryPoint
 from pyvtst.core.tension_spline import TensionSpline
 from pyvtst.core.units import AMU_TO_ME, CM1_TO_HARTREE
@@ -314,6 +318,42 @@ def dual_level_path(
     )
 
 
+def corrected_maximum(path: ReactionPath) -> tuple[float, float]:
+    """``(s_max, V_MEP(s_max))`` of a dual-level path, in bohr and hartree.
+
+    s_max is exactly 0 when the highest path point is the transition state.
+    Otherwise it is the maximum of a cubic spline of V_MEP between the two
+    neighbours of the highest point. A highest point at either end of the path
+    is returned as it is, with a warning.
+    """
+    s = np.asarray(path.s)
+    v = np.asarray(path.v_mep)
+    ts = path.ts_index
+    i = int(np.argmax(v))
+    if v[ts] >= v[i]:
+        return 0.0, float(v[ts])
+    if i in (0, s.size - 1):
+        first = i == 0
+        warnings.warn(
+            "dual level: the maximum of the corrected energy is not inside the "
+            f"path; it is at the {'first' if first else 'last'} path point, on the "
+            f"{path_end_name(path, first)} (s = {s[i]:+.4f} bohr); "
+            f"{widen_hint(path, first)}",
+            stacklevel=3,
+        )
+        return float(s[i]), float(v[i])
+    spline = scipy.interpolate.CubicSpline(s, v)
+    found = scipy.optimize.minimize_scalar(
+        lambda x: -float(spline(x)),
+        bounds=(s[i - 1], s[i + 1]),
+        method="bounded",
+        options={"xatol": 1e-6},
+    )
+    if not -found.fun > v[i]:
+        return float(s[i]), float(v[i])
+    return float(found.x), float(-found.fun)
+
+
 @dataclass(frozen=True, eq=False)
 class DualLevelResult:
     """What a dual-level rate calculation used.
@@ -332,6 +372,11 @@ class DualLevelResult:
             ZPEs), kcal/mol.
         correction: The ISPE correction, or ``None`` for a calculation without
             a path.
+        s_tst: s of the dividing surface of the conventional TST rate constant,
+            bohr: the maximum of the corrected V_MEP on the path, and 0 for a
+            calculation without a path.
+        v_max_kcal: The corrected V_MEP at its maximum, relative to the
+            reactants, kcal/mol; ``None`` for a calculation without a path.
     """
 
     ll_level: str
@@ -345,6 +390,8 @@ class DualLevelResult:
     barrier_ll_kcal: float
     barrier_hl_kcal: float
     correction: ISPECorrection | None = None
+    s_tst: float = 0.0
+    v_max_kcal: float | None = None
 
     @property
     def nodes_s(self) -> FloatArray | None:

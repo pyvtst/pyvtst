@@ -428,6 +428,9 @@ def _ispe_table(dual: DualLevelResult) -> list[str]:
     lines = [
         f"ISPE: s0 = {dual.correction.s0:.6f} bohr, "
         f"L = {dual.correction.length:.6f} bohr",
+        f"conventional TST dividing surface: s = {dual.s_tst:.4f} bohr",
+        f"maximum of the corrected V_MEP: {dual.v_max_kcal:.4f} kcal/mol "
+        "above the reactants",
         f"{'s (bohr)':>12}{'z':>12}{'dV (kcal/mol)':>16}",
     ]
     for s, z, dv in zip(
