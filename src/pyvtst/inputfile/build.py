@@ -154,6 +154,7 @@ def _steps(
             path=path,
             high_level_points=job.high_level_points,
             ispe_range=job.ispe_range,
+            **_rule(job),
         )
         log.results.append(result)
         log.fits.append(_fit(result, job.arrhenius))
@@ -203,9 +204,17 @@ def _channel_steps(
             high_level_points=job.high_level_points,
             ispe_range=job.ispe_range,
             overrides=_channel_overrides(job, log.channel_paths),
+            **_rule(job),
         )
         log.results.append(result)
         log.fits.append(_channel_fits(result, job.arrhenius))
+
+
+def _rule(job: RateJob) -> dict[str, str]:
+    """The job's ``imaginary_modes`` as a keyword argument, when the file has it."""
+    if job.imaginary_modes is None:
+        return {}
+    return {"imaginary_modes": job.imaginary_modes}
 
 
 def _channel_overrides(

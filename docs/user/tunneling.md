@@ -170,9 +170,10 @@ $(V_2, V_1)$, so forward and reverse rate constants keep detailed balance.
 
 ### 3. Adiabatic profile
 
-For ZCT and SCT, $V_a^G$ is computed at the usable path points, exactly as
-for [VTST](cvt.md#2-usable-points), and joined by a not-a-knot cubic spline.
-At least three usable points are needed. $V^\mathrm{AG}$ is the maximum of
+For ZCT and SCT, $V_a^G$ is computed at the path points that have generalized
+frequencies, and joined by a not-a-knot cubic spline. At least three points
+are needed. A point where a mode has a large imaginary frequency needs a
+rule; see [Imaginary modes on the path](imaginary-modes-on-the-path). $V^\mathrm{AG}$ is the maximum of
 the spline next to the highest point, so it can lie between path points. A
 maximum at an end of the path gives a warning that the barrier top is outside
 it.
@@ -191,7 +192,7 @@ $E_0$, there is no barrier to tunnel through and `rates()` raises a
 
 ZCT uses $\mu_\mathrm{eff}/\mu = 1$. SCT computes $\bar a$ and $\bar t$ from
 the generalized frequencies and the curvature components (`path.curvature`,
-from `compute_mep()`) at each usable point that has them, joins each by a
+from `compute_mep()`) at each tunneling point that has them, joins each by a
 cubic spline, and evaluates the formula above between and beyond the points.
 A path without curvature raises a `ValueError` for SCT.
 
@@ -235,6 +236,43 @@ the path points, and $P(E)$ (`energies`, `probability`). Give `products=` to
 `Reaction` so the product side has a zero-point level to reach and Eckart an
 asymmetric barrier.
 
+(imaginary-modes-on-the-path)=
+### Imaginary modes on the path
+
+At some path points a generalized mode can have an imaginary frequency. This
+happens mostly on paths in Cartesian coordinates; see
+[Generalized frequencies](mep.md#4-generalized-frequencies). An imaginary frequency of up to the
+threshold (50 cm⁻¹ by default) counts with its magnitude. Beyond the
+threshold, the harmonic zero-point energy of the mode is not defined, and
+`imaginary_modes` selects what ZCT and SCT do:
+
+| `imaginary_modes` | The point | The mode |
+| --- | --- | --- |
+| `"zero"` (default) | stays on the path | has a zero-point energy of zero in $V_a^G$ and no term in the SCT effective mass |
+| `"exclude"` | is left out | — |
+
+```python
+result = rxn.rates(300, tunneling="sct", path=path, imaginary_modes="exclude")
+```
+
+With `"zero"`, the full length of the path is used, and $V_a^G$ drops by the
+zero-point energy of the mode where the frequency goes beyond the threshold.
+With `"exclude"`, the spline bridges a gap inside the path. A gap at an end
+shortens the path, so $E_0$ can rise and κ falls at low temperature; a wider
+path does not help then, and the warning says so.
+
+Neither rule is rigorous, and the two can give very different κ at low
+temperature. With `"zero"`, a warning gives the number of such points above
+$E_0$, their range of $s$ and the largest imaginary frequency, and says that
+κ is not reliable. Points below $E_0$ have no effect on κ and give no warning.
+The remedy is a path in internal coordinates (`coordinates="redundant"`, the
+default), where these modes are usually real.
+
+The variational theories always leave such points out; see
+[Usable points](cvt.md#2-usable-points). The option is for `"zct"` and
+`"sct"` only, and any other tunneling method with `"exclude"` raises a
+`ValueError`.
+
 ## Limits of the approximations
 
 - **Ground-state tunneling.** Only the vibrational ground state of the modes
@@ -244,6 +282,8 @@ asymmetric barrier.
   (LCT), not available in PyVTST, can give more.
 - **Path range.** ZCT and SCT need the path to reach $E_0$ on both sides; the
   $E_0$ warning says when it does not.
+- **Imaginary modes.** κ is not reliable when modes across the path have large
+  imaginary frequencies in the barrier region, with either rule.
 - **Saddle-point corrections.** Wigner fails once κ is far from 1; Eckart
   assumes the barrier has the Eckart shape.
 

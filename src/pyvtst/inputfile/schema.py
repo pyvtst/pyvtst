@@ -24,6 +24,7 @@ from pyvtst.core.electronic import ELECTRONIC_LEVELS, Levels, check_levels
 from pyvtst.core.internals import Internal, validate_internals
 from pyvtst.core.mep import COORDINATES, METHODS
 from pyvtst.core.molecule import Molecule
+from pyvtst.core.rates import IMAGINARY_MODES
 from pyvtst.core.stationary import check_freq_scale
 from pyvtst.inputfile.registry import (
     DEFAULT_REGISTRY,
@@ -113,6 +114,8 @@ class RateJob:
     ``arrhenius`` is the Arrhenius fit model, or ``None`` for no fit.
     ``high_level_points`` and ``ispe_range`` are the dual-level arguments of
     :meth:`pyvtst.Reaction.rates`, or ``None`` for its defaults.
+    ``imaginary_modes`` is the argument of the same name, or ``None`` for its
+    default.
     """
 
     T: tuple[float, ...]
@@ -122,6 +125,7 @@ class RateJob:
     high_level_points: int | tuple[float, ...] | None = None
     ispe_range: float | None = None
     overrides: tuple[tuple[str, tuple[tuple[str, object], ...]], ...] = ()
+    imaginary_modes: str | None = None
 
     @property
     def needs_path(self) -> bool:
@@ -283,6 +287,7 @@ RATE_FIELDS = (
     Field("arrhenius", "str", default="none", choices=("none", *MODELS)),
     Field("high_level_points", "any"),
     Field("ispe_range", "float"),
+    Field("imaginary_modes", "str", choices=IMAGINARY_MODES),
     Field("overrides", "table"),
 )
 
@@ -1165,9 +1170,26 @@ def _rate_jobs(
         points, length = _dual_level_options(
             ctx, values, path, needs_path, has_high_level, channel_names is not None
         )
+        rule = values["imaginary_modes"]
+        if rule is not None:
+            names = [None] if channel_names is None else list(channel_names)
+            tunnels = (
+                job.tunneling if n is None else job.channel_options(n)["tunneling"]
+                for n in names
+            )
+            if not any(tun in PATH_TUNNELING for tun in tunnels):
+                ctx.error(
+                    _key(path, "imaginary_modes"),
+                    'needs tunneling = "zct" or "sct"'
+                    + ("; no channel of the job has it" if channel_names else ""),
+                )
         if len(ctx.errors) > n_errors:
             continue
-        jobs.append(replace(job, high_level_points=points, ispe_range=length))
+        jobs.append(
+            replace(
+                job, high_level_points=points, ispe_range=length, imaginary_modes=rule
+            )
+        )
     return tuple(jobs) if len(jobs) == len(items) else None
 
 

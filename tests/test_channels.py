@@ -271,6 +271,39 @@ def test_shared_high_level_points_without_a_path_channel():
         sys_.rates(300.0, high_level_points=2)
 
 
+def test_shared_rule_for_imaginary_modes(monkeypatch):
+    seen = {}
+
+    def spy(self, T, **kwargs):
+        seen[self.ts.name] = kwargs["imaginary_modes"]
+        return rates(self, T, **kwargs)
+
+    rates = Reaction.rates
+    sys_ = system()
+    monkeypatch.setattr(Reaction, "rates", spy)
+    quiet_rates(
+        sys_,
+        300.0,
+        tunneling="zct",
+        imaginary_modes="exclude",
+        overrides={"d_end": {"tunneling": "eckart"}},
+    )
+    assert sorted(seen.values()) == ["exclude", "zero"]
+
+
+def test_rule_for_imaginary_modes_of_one_channel():
+    engine = CallCounter(LEPSEngine())
+    sys_ = system(engine)
+    with pytest.raises(ValueError, match=r"channel 'd_end'.*imaginary_modes"):
+        sys_.rates(300.0, overrides={"d_end": {"imaginary_modes": "exclude"}})
+    assert sum(engine.calls.values()) == 0
+
+
+def test_shared_rule_without_a_tunneling_channel():
+    with pytest.raises(ValueError, match=r"imaginary_modes.*no channel has it"):
+        system().rates(300.0, theory="cvt", imaginary_modes="exclude")
+
+
 def test_shared_high_level_points_without_a_high_level_engine():
     with pytest.raises(ValueError, match="high-level engine"):
         system().rates(300.0, theory="cvt", high_level_points=2)

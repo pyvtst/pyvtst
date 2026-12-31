@@ -419,3 +419,154 @@ def test_same_shift_keeps_kappa():
     b = path_tunneling(reacts, path, T_GRID, "sct", s_ref=0.0)
     np.testing.assert_allclose(b.kappa, a.kappa, rtol=1e-10)
     np.testing.assert_allclose(b.v_max, a.v_max, rtol=1e-10)
+
+
+# Imaginary modes on the tunneling path
+
+IMAGINARY = [-200.0, 1000.0, 2000.0]
+
+
+def imaginary_path(indices, s=S_LONG, v=None, curvature=None):
+    """A path with the frequencies ``IMAGINARY`` at the points ``indices``."""
+    freqs = [IMAGINARY if i in indices else GENERALIZED for i in range(s.size)]
+    v = parabola(s) if v is None else v
+    return profile_path(s, v, freqs, curvature=curvature)
+
+
+def test_zero_point_energy_of_zero_for_the_mode():
+    i = int(np.argmin(np.abs(S_LONG + 0.3)))
+    path = imaginary_path({i})
+    with pytest.warns(UserWarning, match="not reliable"):
+        result = path_tunneling(reactants(), path, 300.0, imaginary_modes="zero")
+    (j,) = np.flatnonzero(result.s == path.s[i])
+    expected = path.energies[i] + 0.5 * 3000.0 * CM1_TO_HARTREE - REFERENCE
+    assert result.v_ag[j] == pytest.approx(expected, abs=1e-12)
+    assert result.s.size == S_LONG.size
+
+
+def test_the_default_rule_is_zero():
+    path = imaginary_path({14})
+    with pytest.warns(UserWarning, match="not reliable"):
+        default = path_tunneling(reactants(), path, T_GRID)
+    with pytest.warns(UserWarning, match="not reliable"):
+        zero = path_tunneling(reactants(), path, T_GRID, imaginary_modes="zero")
+    np.testing.assert_allclose(default.kappa, zero.kappa, rtol=1e-12)
+    np.testing.assert_array_equal(default.v_ag, zero.v_ag)
+
+
+def test_rule_exclude_leaves_the_point_out():
+    i = int(np.argmin(np.abs(S_LONG + 0.3)))
+    path = imaginary_path({i})
+    with pytest.warns(UserWarning, match="left out of the adiabatic profile") as record:
+        result = path_tunneling(reactants(), path, 300.0, imaginary_modes="exclude")
+    assert path.s[i] not in result.s
+    assert result.s.size == S_LONG.size - 1
+    (message,) = [str(w.message) for w in record]
+    assert "s = -0.3000 ([-200.0] cm^-1)" in message
+
+
+def test_warning_inside_the_tunneling_region():
+    path = imaginary_path({18, 19, 20, 21})
+    with pytest.warns(UserWarning, match="4 path points above E0") as record:
+        path_tunneling(reactants(), path, 300.0)
+    (message,) = [str(w.message) for w in record]
+    assert "from s = -0.1000 to +0.0500 bohr" in message
+    assert "-200.0 cm^-1" in message
+    assert "kappa is not reliable" in message
+    assert "internal coordinates" in message
+
+
+def test_warning_for_one_point():
+    with pytest.warns(UserWarning, match="1 path point above E0.* has an imaginary"):
+        path_tunneling(reactants(), imaginary_path({20}), 300.0)
+
+
+def test_no_warning_outside_the_tunneling_region():
+    # V_a^G is below the reactants' zero-point level beyond |s| = 0.62 bohr.
+    path = imaginary_path({0, 1, 2, 40})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = path_tunneling(reactants(), path, 300.0)
+    assert result.s.size == S_LONG.size
+    assert np.all(result.v_ag[[0, 1, 2, 40]] < result.e0)
+
+
+@pytest.mark.parametrize("method", ["zct", "sct"])
+def test_rules_agree_on_a_path_without_such_modes(method):
+    curvature = [[0.1 * x, 0.2, 0.4 + 0.3 * x] for x in S_LONG]
+    # 30i cm⁻¹ is within the threshold, so it counts with its magnitude.
+    freqs = [[-30.0, 900.0, 2000.0 + 100.0 * x] for x in S_LONG]
+    path = profile_path(S_LONG, parabola(S_LONG), freqs, curvature=curvature)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        zero = path_tunneling(reactants(), path, T_GRID, method)
+        exclude = path_tunneling(
+            reactants(), path, T_GRID, method, imaginary_modes="exclude"
+        )
+    np.testing.assert_allclose(zero.kappa, exclude.kappa, rtol=1e-12)
+    np.testing.assert_array_equal(zero.v_ag, exclude.v_ag)
+
+
+def test_unknown_rule():
+    path = profile_path(S_LONG, parabola(S_LONG))
+    with pytest.raises(ValueError, match=r"imaginary_modes.*'zero' or 'exclude'.*keep"):
+        path_tunneling(reactants(), path, 300.0, imaginary_modes="keep")
+
+
+@pytest.mark.filterwarnings("ignore:tunneling. 3 path points above E0")
+def test_mode_beyond_the_threshold_has_no_curvature_term():
+    inside = {19, 20, 21}
+    curvature = [
+        [0.5, 0.0, 0.0] if i in inside else [0.0, 0.2, 0.5] for i in range(S_LONG.size)
+    ]
+    result = path_tunneling(
+        reactants(), imaginary_path(inside, curvature=curvature), T_GRID, "sct"
+    )
+    np.testing.assert_array_equal(result.mu_eff[[19, 20, 21]], 1.0)
+    assert np.all(result.mu_eff[:15] < 1.0)
+
+
+@pytest.mark.filterwarnings("ignore:tunneling. path points with imaginary")
+def test_end_points_left_out_by_the_rule_exclude():
+    s = np.linspace(-1.0, 0.75, 36)
+    v = 10.0 * KCAL - 28.0 * KCAL * s**2  # 3 kcal/mol at s = +0.5
+    path = imaginary_path(set(range(31, 36)), s, v)
+    with pytest.warns(UserWarning, match="tunneling: the path ends") as record:
+        result = path_tunneling(
+            reactants(),
+            path,
+            300.0,
+            products=products_at(-5.0),
+            imaginary_modes="exclude",
+        )
+    assert result.e0 == pytest.approx(3.0 * KCAL, rel=1e-9)
+    (message,) = [str(w.message) for w in record if "path ends" in str(w.message)]
+    assert "s = +0.5000" in message
+    assert 'imaginary_modes "exclude"' in message
+    assert "internal coordinates" in message
+    assert "widen" not in message
+
+
+@pytest.mark.filterwarnings("ignore:tunneling. path points with imaginary")
+def test_rule_exclude_on_a_short_path_gives_the_usual_advice():
+    # The point that is left out is inside the path, so the path is too short.
+    s = np.linspace(-1.0, 0.5, 31)
+    path = imaginary_path({25}, s, 10.0 * KCAL - 28.0 * KCAL * s**2)
+    with pytest.warns(UserWarning, match=r"widen the path's s range \(s_max\)"):
+        path_tunneling(reactants(), path, 300.0, imaginary_modes="exclude")
+
+
+@pytest.mark.filterwarnings("ignore:tunneling. .* above E0")
+@pytest.mark.parametrize("method", ["zct", "sct"])
+def test_mode_that_crosses_the_threshold(method):
+    # The lowest mode goes from 800 to 800i cm⁻¹ along the path, so its
+    # zero-point energy drops to zero in one step.
+    freqs = [[-800.0 * x, 900.0, 2000.0] for x in S_LONG]
+    curvature = [[0.3, 0.2, 0.5]] * S_LONG.size
+    path = profile_path(S_LONG, parabola(S_LONG), freqs, curvature=curvature)
+    result = path_tunneling(reactants(), path, T_GRID, method)
+    assert result.s.size == S_LONG.size
+    assert np.all(np.isfinite(result.kappa))
+    assert np.all(result.kappa > 0)
+    assert np.all((result.probability >= 0) & (result.probability <= 1))
+    assert np.all((result.mu_eff > 0) & (result.mu_eff <= 1))

@@ -64,6 +64,7 @@ from pyvtst.core.partition import temperatures
 from pyvtst.core.path_tunneling import PathTunnelingResult, path_tunneling
 from pyvtst.core.rates import (
     CVTResult,
+    check_imaginary_modes,
     cvt_rate,
     generalized_rate_at,
     optical_factor,
@@ -514,6 +515,7 @@ class Reaction:
         path: ReactionPath | None = None,
         high_level_points: int | Sequence[float] | None = None,
         ispe_range: float | None = None,
+        imaginary_modes: Literal["zero", "exclude"] | str = "zero",
     ) -> RateResult:
         """Return rate constants at temperatures ``T`` (K), optimizing first.
 
@@ -550,6 +552,14 @@ class Reaction:
                 a path, the range L (bohr) of the ISPE coordinate
                 z = (2/π) arctan((s - s0)/L). ``None`` takes L from the
                 low-level barrier and imaginary frequency.
+            imaginary_modes: For ``"zct"`` and ``"sct"``, the rule for a path
+                point where a generalized mode has an imaginary frequency
+                beyond the threshold. ``"zero"`` keeps the point and gives the
+                mode a zero-point energy of zero; ``"exclude"`` leaves the
+                point out. Neither is rigorous: with ``"zero"``, a warning
+                says that κ is not reliable when such points lie in the
+                barrier region. The variational theories always leave such
+                points out.
 
         With a high-level engine, the stationary points carry HL electronic
         energies (at the LL geometries, with LL frequencies), so the TST rate
@@ -573,6 +583,8 @@ class Reaction:
 
         Raises:
             ValueError: Unknown ``theory`` or ``tunneling``, invalid ``T``,
+                unknown ``imaginary_modes`` or one that is not the default
+                without ``"zct"`` or ``"sct"`` tunneling,
                 ``high_level_points`` or ``ispe_range`` invalid, given without a
                 high-level engine or for a calculation without a path, a
                 dual-level path calculation without products,
@@ -583,7 +595,7 @@ class Reaction:
                 barrier that is not above the lowest tunneling energy.
         """
         t, needs_path = self._check_rate_args(
-            T, theory, tunneling, path, high_level_points, ispe_range
+            T, theory, tunneling, path, high_level_points, ispe_range, imaginary_modes
         )
 
         ll_points = self.optimize()
@@ -674,6 +686,7 @@ class Reaction:
                 # A variational theory has already warned about the points it
                 # left out.
                 warn_excluded=theory not in VARIATIONAL,
+                imaginary_modes=imaginary_modes,
             )
             kappa = np.array(pt.kappa)
         else:
@@ -716,6 +729,7 @@ class Reaction:
         path: ReactionPath | None,
         high_level_points: int | Sequence[float] | None,
         ispe_range: float | None,
+        imaginary_modes: str = "zero",
     ) -> tuple[FloatArray, bool]:
         """Check the arguments of :meth:`rates` before any optimizer or engine call.
 
@@ -730,6 +744,11 @@ class Reaction:
             raise ValueError(
                 "tunneling: expected None, 'wigner', 'eckart', 'zct' or 'sct', got "
                 f"{tunneling!r}"
+            )
+        check_imaginary_modes(imaginary_modes)
+        if imaginary_modes != "zero" and tunneling not in PATH_TUNNELING:
+            raise ValueError(
+                'imaginary_modes: is used only with tunneling "zct" or "sct"'
             )
         needs_path = theory in VARIATIONAL or tunneling in PATH_TUNNELING
         if path is not None:

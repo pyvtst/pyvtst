@@ -314,6 +314,23 @@ def test_override_that_is_not_a_table(write, registry):
     assert "rates[0].overrides.d_end: expected a table" in message
 
 
+def test_imaginary_modes_with_one_tunneling_channel(write, registry):
+    text = with_rates(
+        RATES
+        + 'imaginary_modes = "exclude"\n\n[rates.overrides.h_end]\ntunneling = "zct"\n'
+    )
+    spec = load(write(text, "hhd.toml"), registry)
+    assert spec.rates[0].imaginary_modes == "exclude"
+    total = quiet_run(write(text, "hhd.toml"), registry=registry)[0]
+    assert total.channels["h_end"].tunneling == "zct"
+
+
+def test_imaginary_modes_without_a_tunneling_channel(write, registry):
+    message = errors(write, with_rates(RATES + 'imaginary_modes = "zero"\n'), registry)
+    assert "rates[0].imaginary_modes: needs tunneling" in message
+    assert "no channel of the job has it" in message
+
+
 def test_ispe_range_for_one_channel(write, leps):
     text = with_rates(
         RATES + 'theory = "cvt"\n\n[rates.overrides.h_end]\nispe_range = 0.5\n',

@@ -710,6 +710,35 @@ def test_ispe_range_value(write):
     assert job.high_level_points is None
 
 
+@pytest.mark.parametrize("rule", ["zero", "exclude"])
+def test_imaginary_modes_value(write, rule):
+    rates = f'[[rates]]\nT = 300\ntunneling = "sct"\nimaginary_modes = "{rule}"\n'
+    (job,) = load(write(with_rates(rates))).rates
+    assert job.imaginary_modes == rule
+
+
+def test_imaginary_modes_default(write):
+    (job,) = load(write(with_rates('[[rates]]\nT = 300\ntunneling = "zct"\n'))).rates
+    assert job.imaginary_modes is None
+
+
+def test_invalid_imaginary_modes(write):
+    rates = '[[rates]]\nT = 300\ntunneling = "zct"\nimaginary_modes = "keep"\n'
+    error = only_error(
+        load_errors(write, with_rates(rates)), "rates[0].imaginary_modes"
+    )
+    assert "'zero'" in error
+    assert "'exclude'" in error
+
+
+def test_imaginary_modes_without_path_tunneling(write):
+    rates = '[[rates]]\nT = 300\ntunneling = "eckart"\nimaginary_modes = "zero"\n'
+    error = only_error(
+        load_errors(write, with_rates(rates)), "rates[0].imaginary_modes"
+    )
+    assert 'needs tunneling = "zct" or "sct"' in error
+
+
 def test_points_without_high_level(write):
     rates = '[[rates]]\nT = 300\ntheory = "cvt"\nhigh_level_points = 2\n'
     error = only_error(
