@@ -13,7 +13,6 @@ from pyvtst.core.dual_level import (
     check_range,
     dual_level_path,
     dual_level_point,
-    hermite_slopes,
     ispe_correction,
     ispe_range,
     mapped_coordinate,
@@ -226,32 +225,17 @@ def test_linear_data_gives_a_straight_line():
     np.testing.assert_allclose(corr(s), line(corr.z(s)), rtol=0, atol=1e-12)
 
 
-def test_hand_computed_four_nodes():
+def test_monotonic_quadratic_in_z_is_reproduced():
+    def quadratic(z):
+        return 0.001 * (z + 2.0) ** 2
+
     z = np.array([-1.0, -0.5, 0.2, 1.0])
-    y = np.array([0.0, 1.0, 3.0, 2.0])
-    m = hermite_slopes(z, y)
-    secants = [2.0, 2.0 / 0.7, -1.25]
-    np.testing.assert_allclose(
-        m,
-        [
-            secants[0],
-            0.5 * (secants[0] + secants[1]),
-            0.5 * (secants[1] + secants[2]),
-            secants[2],
-        ],
-    )
-    # Cubic Hermite on [-0.5, 0.2] at z = 0, written out.
-    h = 0.7
-    t = 0.5 / h
-    h00 = 2 * t**3 - 3 * t**2 + 1
-    h10 = t**3 - 2 * t**2 + t
-    h01 = -2 * t**3 + 3 * t**2
-    h11 = t**3 - t**2
-    expected = h00 * 1.0 + h10 * h * m[1] + h01 * 3.0 + h11 * h * m[2]
-    # Map z back to s with s0 = 0, L = 1, so z(s) = (2/π) arctan(s).
+    # s0 = 0 and L = 1 give z(s) = (2/π) arctan(s).
     s_nodes = np.tan(z[1:3] * np.pi / 2)
-    corr = ispe_correction(0.0, 1.0, y[0], y[3], s_nodes, y[1:3])
-    assert float(corr(np.array([0.0]))[0]) == pytest.approx(expected, abs=1e-12)
+    corr = ispe_correction(
+        0.0, 1.0, quadratic(-1.0), quadratic(1.0), s_nodes, quadratic(z[1:3])
+    )
+    assert float(corr(np.array([0.0]))[0]) == pytest.approx(0.004, abs=1e-12)
 
 
 def test_correction_input_checks():
