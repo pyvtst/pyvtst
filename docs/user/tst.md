@@ -153,8 +153,10 @@ energies out of the partition functions and into $\Delta E_0^\ddagger$.
 
 $\sigma$ is each molecule's `symmetry_number`. The **reaction-path
 degeneracy** enters through the ratio of the reactants' symmetry numbers to
-the transition state's. For H + H₂, H₂ and the linear H–H–H transition state
-both have $\sigma = 2$. Set it on every reactant and on the transition state.
+the transition state's. For H + H₂, set $\sigma = 2$ on H₂ and $\sigma = 1$ on the linear H–H–H
+transition state: its twofold rotation exchanges the reactants and the
+products, and the rate constant counts the attack on each end of H₂. Set
+$\sigma$ on every reactant and on the transition state.
 A symmetry number does not count the mirror image of a chiral species, so
 the rate constant also gets the factor $m^\ddagger / \prod m_R$ of the
 molecules' `optical_isomers`; see
@@ -199,7 +201,6 @@ h3 = Molecule(
     ["H", "H", "H"],
     [[0.0, 0.0, -1.76], [0.0, 0.0, 0.0], [0.0, 0.0, 1.76]],
     mult=2,
-    symmetry_number=2,
     units="bohr",
 )
 
@@ -211,7 +212,7 @@ reactants = [
 ts = StationaryPoint.from_frequencies(h3, -1.6590, [-1500.0, 910.0, 910.0, 2060.0])
 
 result = tst_rate(reactants, ts, [300, 500, 1000])
-print(result.k, result.units)  # 2.4e-17 cm³ molecule⁻¹ s⁻¹ at 300 K
+print(result.k, result.units)  # 4.8e-17 cm³ molecule⁻¹ s⁻¹ at 300 K
 ```
 
 The geometries are used for the moments of inertia and the masses, so they

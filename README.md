@@ -60,7 +60,6 @@ h3_guess = Molecule(
     ["H", "H", "H"],
     [[-0.85, 0.0, 0.0], [0.0, 0.0, 0.0], [1.01, 0.04, 0.0]],  # ångström
     mult=2,
-    symmetry_number=2,
 )
 
 rxn = Reaction([h2, h], h3_guess, PySCFEngine("B3LYP", "def2-SVP"), store="h3.h5")
@@ -100,7 +99,6 @@ xyz = "H 0.0 0.0 0.0"
 
 [ts]
 mult = 2
-symmetry_number = 2
 xyz = """
 H -0.85 0.0  0.0
 H  0.00 0.0  0.0

@@ -6,6 +6,8 @@ from importlib.metadata import version as _version
 from pathlib import Path
 from typing import Any
 
+from docutils import nodes
+
 project = "pyvtst"
 author = "Emilian Roșca"
 copyright = "%Y, PyVTST Developers"
@@ -76,6 +78,7 @@ html_sidebars = {
     for page in ("index", "quickstart", "api", "contributing", "_autosummary/*")
 }
 html_static_path = ["_static", "_generated/static"]
+html_css_files = ["custom.css"]
 # Target of the "Edit on GitHub" button.
 html_context = {
     "github_user": "pyvtst",
@@ -108,7 +111,17 @@ def _add_figure_scripts(
         app.add_js_file("figures.js", loading_method="defer")
 
 
+def _mark_captions(app: Any, doctree: nodes.document) -> None:
+    """Add a class to each italic paragraph directly after a table or a figure."""
+    for paragraph in doctree.findall(nodes.paragraph):
+        before = paragraph.previous_sibling()
+        italic = len(paragraph) == 1 and isinstance(paragraph[0], nodes.emphasis)
+        if italic and isinstance(before, nodes.table | nodes.raw):
+            paragraph["classes"].append("pyvtst-caption")
+
+
 def setup(app: Any) -> None:
     # Before Sphinx checks that html_static_path exists.
     app.connect("config-inited", _build_assets, priority=100)
     app.connect("html-page-context", _add_figure_scripts)
+    app.connect("doctree-read", _mark_captions)
