@@ -11,6 +11,7 @@ from pyvtst.core.dual_level import (
     DualLevelResult,
     check_points,
     check_range,
+    corrected_maximum,
     dual_level_path,
     dual_level_point,
     ispe_correction,
@@ -373,3 +374,39 @@ def test_result_with_a_path():
     assert result.nodes_dv.tolist() == [0.01, 0.015, 0.02]
     assert result.s0 == 0.1
     assert result.L == 0.4
+
+
+# --- Maximum of the corrected energy profile ----------------------------------
+
+
+def quiet_maximum(path):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return corrected_maximum(path)
+
+
+def test_maximum_at_the_transition_state_is_exactly_zero():
+    path = grid_path()
+    s_max, v_max = quiet_maximum(path)
+    assert s_max == 0.0
+    assert v_max == path.v_mep[path.ts_index]
+
+
+@pytest.mark.parametrize("expected", [-0.2, -0.2037, -0.1111])
+def test_maximum_moves_to_the_reactant_side(expected):
+    # V_LL = -0.02 s^2 and a correction that falls linearly, -b s.
+    b = -2 * 0.02 * expected
+    path = grid_path(energies=-1.16 - 0.02 * GRID**2 - b * GRID)
+    s_max, v_max = quiet_maximum(path)
+    assert s_max == pytest.approx(expected, abs=1e-4)
+    top = -1.16 - 0.02 * expected**2 - b * expected - path.reference_energy
+    assert v_max == pytest.approx(top, abs=1e-12)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_maximum_at_an_end_of_the_path(sign):
+    path = grid_path(energies=-1.16 + sign * 0.1 * GRID)
+    with pytest.warns(UserWarning, match="not inside the path") as caught:
+        s_max, _ = corrected_maximum(path)
+    assert len(caught) == 1
+    assert s_max == sign * 0.5
