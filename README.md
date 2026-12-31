@@ -27,7 +27,10 @@ and modified Arrhenius forms. For a reaction with several channels from the
 same reactants, `MultiChannelReaction` gives the total rate constant and the
 branching ratios.
 
-> **Status: pre-alpha.** The API may change between releases.
+The rate constants and transmission coefficients are
+[compared with Polyrate 2023](https://github.com/pyvtst/pyvtst/blob/main/docs/user/validation/index.md)
+for six reactions. From version 1.0.0, the public API follows
+[Semantic Versioning](https://semver.org).
 
 ## Getting started
 
@@ -127,7 +130,7 @@ If you use PyVTST in your research, please cite it:
   author  = {Roșca, Emilian},
   title   = {{PyVTST}: variational transition state theory in Python},
   url     = {https://github.com/pyvtst/pyvtst},
-  version = {0.3.0},
+  version = {1.0.0},
   year    = {2026},
 }
 ```

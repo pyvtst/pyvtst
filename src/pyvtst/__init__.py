@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from pyvtst.plot import plot_free_energy, plot_path, plot_paths
     from pyvtst.reaction import RateResult, Reaction
 
-__version__ = "0.3.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "ELECTRONIC_LEVELS",

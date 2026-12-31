@@ -257,7 +257,7 @@ Polyrate numbers the atoms from 1, and `=` denotes a linear bend:
 
 | | |
 |---|---|
-| Programs | PyVTST 0.3.0 with the [later changes](#validation-changes), PySCF 2.14.0, Polyrate 2023 (2023-08-31), unmodified |
+| Programs | PyVTST 1.0.0, PySCF 2.14.0, Polyrate 2023 (2023-08-31), unmodified |
 | Path | Page-McIver method, −5 to 6 bohr, step 0.01 bohr, scaling mass 1 amu, Hessian at each point |
 | Internal coordinates | set A: 17 coordinates in the input file; set B: 20 coordinates |
 | Symmetry numbers | 12 for CH₄, 6 for CH₃, 2 for H₂O, 1 for OH and for the transition state |

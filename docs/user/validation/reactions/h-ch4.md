@@ -313,13 +313,13 @@ ran each direction separately.
 
 | | |
 |---|---|
-| Programs | PyVTST 0.3.0 with the [later changes](#validation-changes), PySCF 2.14.0, Polyrate 2023 (2023-08-31), unmodified |
+| Programs | PyVTST 1.0.0, PySCF 2.14.0, Polyrate 2023 (2023-08-31), unmodified |
 | Path | Page-McIver method, −2 to 3.6 bohr, step 0.01 bohr, scaling mass 1 amu, Hessian at each point |
 | Internal coordinates | five bonds, six angles and one linear bend (selected automatically) |
 | Symmetry numbers | 12 for CH₄, 6 for CH₃, 2 for H₂ and 3 for the transition state |
 | Limits for agreement, fixed in advance | 0.1 % for TST, 0.5 % for CVT and µVT, 2 % for tunneling (5 % below 300 K) |
 
-The published version 0.3.0 does not have the path correction, and its κ(SCT) is up to 9 %
+The earlier version 0.3.0 does not have the path correction, and its κ(SCT) is up to 9 %
 smaller for this reaction.
 
 ## References
