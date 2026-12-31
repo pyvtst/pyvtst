@@ -65,8 +65,8 @@ frequencies must not change when the whole molecule is rotated.
 (validation-changes)=
 ### Changes to PyVTST
 
-Polyrate was used as distributed. In PyVTST the comparison led to four changes after version
-0.3.0, and all results shown here were obtained with them.
+Polyrate was used as distributed. In PyVTST the comparison led to four changes, which are
+part of version 1.0.0. All results shown here were obtained with them.
 
 1. κ(SCT) was wrong because of the path points next to the transition state. This was an
    error, and it has been corrected.

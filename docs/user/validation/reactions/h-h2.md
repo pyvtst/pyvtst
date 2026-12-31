@@ -188,13 +188,13 @@ Take the results from the output file `fu6`; the summary in `fu15` has fewer dig
 
 | | |
 |---|---|
-| Programs | PyVTST 0.3.0 with the [later changes](#validation-changes), PySCF 2.14.0, Polyrate 2023 (2023-08-31), unmodified |
+| Programs | PyVTST 1.0.0, PySCF 2.14.0, Polyrate 2023 (2023-08-31), unmodified |
 | Path | Page-McIver method, −3 to 3 bohr, step 0.01 bohr, scaling mass 1 amu, Hessian at each point |
 | Internal coordinates | two bonds and one linear bend (selected automatically) |
 | Symmetry numbers | 2 for H₂ and 1 for the transition state |
 | Limits for agreement, fixed in advance | 0.1 % for TST, 0.5 % for CVT, 2 % for tunneling (5 % below 300 K) |
 
-The published version 0.3.0 does not have the path correction, and its κ(SCT) is up to
+The earlier version 0.3.0 does not have the path correction, and its κ(SCT) is up to
 13 % smaller for this reaction.
 
 ## References
