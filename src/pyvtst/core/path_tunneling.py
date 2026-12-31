@@ -31,9 +31,9 @@ import scipy.interpolate
 from pyvtst.core.mep import ReactionPath
 from pyvtst.core.partition import temperatures
 from pyvtst.core.rates import (
+    ImaginaryModes,
     path_end_name,
-    point_energy,
-    usable_points,
+    tunneling_points,
     widen_hint,
     zpe_energy,
 )
@@ -72,7 +72,7 @@ class PathTunnelingResult:
         e0: Lowest tunneling energy E₀.
         v_max: Maximum V^AG of the adiabatic curve.
         s_max: s of that maximum, bohr.
-        s: s of the usable path points, bohr.
+        s: s of the tunneling points of the path, bohr.
         v_ag: V_a^G at those points.
         mu_eff: μ_eff/μ at those points (all 1 for ZCT).
         energies: Energies at which P(E) was evaluated, ascending.
@@ -105,11 +105,12 @@ def path_tunneling(
     s_ref: npt.ArrayLike | None = 0.0,
     imag_threshold: float = DEFAULT_IMAG_THRESHOLD,
     warn_excluded: bool = True,
+    imaginary_modes: ImaginaryModes | str = "zero",
 ) -> PathTunnelingResult:
     """ZCT or SCT transmission coefficient κ(T) along a minimum-energy path.
 
-    V_a^G(s) = E(s) + ZPE^GT(s) - Σ(E_R + ZPE_R) at the path's usable points
-    (as for CVT), interpolated by a not-a-knot cubic spline. With V^AG its
+    V_a^G(s) = E(s) + ZPE^GT(s) - Σ(E_R + ZPE_R) at the path's tunneling
+    points, interpolated by a not-a-knot cubic spline. With V^AG its
     maximum and E₀ the lowest tunneling energy, P(E) = 1/(1 + exp 2θ(E)) for
     E₀ ≤ E ≤ V^AG, 1 - P(2V^AG - E) up to 2V^AG - E₀ and 1 above, and
     κ(T) = κ^CAG(T) · β exp(β V^AG) ∫ P(E) exp(-βE) dE from E₀.
@@ -118,6 +119,16 @@ def path_tunneling(
     When V_a^G at an end of the path lies above it, the path is too short:
     E₀ is raised to the higher end, with a warning, and κ is underestimated at
     low temperature.
+
+    A path point can have a generalized mode with an imaginary frequency
+    below ``-imag_threshold``. The harmonic zero-point energy of such a mode is
+    not defined, and ``imaginary_modes`` selects one of two rules. With
+    ``"zero"`` the point stays on the path, and the mode has a zero-point
+    energy of zero and no term in the SCT effective mass. With ``"exclude"``
+    the point is left out, as for CVT; the spline bridges a gap inside the
+    path, and a gap at an end shortens the path. Neither rule is rigorous.
+    With ``"zero"``, a warning says that κ is not reliable when such points
+    lie above E₀. A path in internal coordinates usually has no such points.
 
     Args:
         reactants: One or two reactant minima; energies are measured from
@@ -133,17 +144,20 @@ def path_tunneling(
             V^AG: then κ^CAG = 1.
         imag_threshold: Imaginary-frequency threshold in cm⁻¹, normally the
             transition state's.
-        warn_excluded: Warn about points left out for an imaginary
-            frequency. :meth:`pyvtst.Reaction.rates` turns it off when CVT has
-            already warned.
+        warn_excluded: With ``"exclude"``, warn about points left out for an
+            imaginary frequency. :meth:`pyvtst.Reaction.rates` turns it off
+            when CVT has already warned.
+        imaginary_modes: ``"zero"`` or ``"exclude"``, the rule for a mode with
+            an imaginary frequency below ``-imag_threshold``.
 
     Swapping ``reactants`` and ``products`` gives the same κ, so forward and
     reverse rate constants keep detailed balance.
 
     Raises:
-        ValueError: Unknown ``method``, invalid temperatures, fewer than three
-            usable points, ``s_ref`` outside the usable points, V^AG not above
-            E₀, or SCT on a path without curvature.
+        ValueError: Unknown ``method`` or ``imaginary_modes``, invalid
+            temperatures, fewer than three tunneling points, ``s_ref`` outside
+            the tunneling points, V^AG not above E₀, or SCT on a path without
+            curvature.
     """
     if method not in METHODS:
         raise ValueError(f"method: expected 'zct' or 'sct', got {method!r}")
@@ -152,9 +166,10 @@ def path_tunneling(
     if s_ref is not None:
         ref = np.broadcast_to(np.asarray(s_ref, dtype=np.float64), t.shape)
     reference = sum(zpe_energy(sp) for sp in reactants)
-    usable = usable_points(
+    usable, zpe = tunneling_points(
         path,
         imag_threshold,
+        imaginary_modes,
         warn=("tunneling", "the adiabatic profile") if warn_excluded else None,
         stacklevel=3,
     )
@@ -164,13 +179,25 @@ def path_tunneling(
             f"frequencies, got {len(usable)}"
         )
     s = np.array(path.s[usable])
-    v = np.array([point_energy(path, i) - reference for i in usable])
+    v = np.array(
+        [
+            float(path.energies[i]) + z + path.molecules[i].ground_level - reference
+            for i, z in zip(usable, zpe, strict=True)
+        ]
+    )
     if ref is not None and (np.any(ref < s[0]) or np.any(ref > s[-1])):
         raise ValueError(
-            f"s_ref: must lie within the usable points, [{s[0]:+.4f}, "
+            f"s_ref: must lie within the tunneling points, [{s[0]:+.4f}, "
             f"{s[-1]:+.4f}] bohr"
         )
-    mass = _ZeroCurvature() if method == "zct" else _SCTMass.from_path(path, usable)
+    mass = (
+        _ZeroCurvature()
+        if method == "zct"
+        else _SCTMass.from_path(path, usable, imag_threshold)
+    )
+    with_frequencies = [i for i, f in enumerate(path.frequencies) if f is not None]
+    # Whether the rule left points out beyond the first and the last point.
+    cut = (usable[0] != with_frequencies[0], usable[-1] != with_frequencies[-1])
     profile = _Profile(s, v)
 
     e_asym = 0.0
@@ -196,7 +223,7 @@ def path_tunneling(
             f"the {path_end_name(path, first)} (s = {s[0 if first else -1]:+.4f} "
             f"bohr), {(e0 - e_asym) * _KCAL:.2f} kcal/mol above the lowest "
             "zero-point level; E0 is raised to it, so kappa is underestimated "
-            f"at low temperature; {widen_hint(path, first)}{levels_hint}",
+            f"at low temperature; {_end_hint(path, first, cut)}{levels_hint}",
             stacklevel=3,
         )
     if profile.top_index in (0, s.size - 1):
@@ -204,7 +231,7 @@ def path_tunneling(
             "tunneling: the maximum of V_a^G lies at the "
             f"{path_end_name(path, profile.top_index == 0)} of the path "
             f"(s = {profile.s_max:+.4f} bohr); the barrier top is not inside the "
-            f"path; {widen_hint(path, profile.top_index == 0)}",
+            f"path; {_end_hint(path, profile.top_index == 0, cut)}",
             stacklevel=3,
         )
     if not profile.v_max > e0:
@@ -213,6 +240,7 @@ def path_tunneling(
             f"kcal/mol is not above the lowest tunneling energy E0 = "
             f"{e0 * _KCAL:.3f} kcal/mol"
         )
+    _warn_zeroed_modes(path, usable, v, e0, imag_threshold)
 
     theta = _ThetaTable(profile, mass, e0)
     kappa_raw = np.array([theta.boltzmann_average(BOLTZMANN_AU * ti) for ti in t])
@@ -238,6 +266,47 @@ def path_tunneling(
         mu_eff=mu_eff,
         energies=energies,
         probability=probability,
+    )
+
+
+def _end_hint(path: ReactionPath, first: bool, cut: tuple[bool, bool]) -> str:
+    """Advice for a result limited by one end of the tunneling points."""
+    if cut[0 if first else 1]:
+        return (
+            "the path points beyond it have an imaginary generalized frequency "
+            'and were left out (imaginary_modes "exclude"), so a wider s range '
+            "does not help; trace the path in internal coordinates"
+        )
+    return widen_hint(path, first)
+
+
+def _warn_zeroed_modes(
+    path: ReactionPath,
+    points: list[int],
+    v: FloatArray,
+    e0: float,
+    imag_threshold: float,
+) -> None:
+    """Warn about modes with a zero-point energy of zero in the barrier region."""
+    s_values: list[float] = []
+    lowest = 0.0
+    for i, v_i in zip(points, v, strict=True):
+        freqs = np.asarray(path.frequencies[i])
+        if v_i > e0 and freqs.min() < -imag_threshold:
+            s_values.append(float(path.s[i]))
+            lowest = min(lowest, float(freqs.min()))
+    if not s_values:
+        return
+    n = len(s_values)
+    warnings.warn(
+        f"tunneling: {n} path point{'s' if n > 1 else ''} above E0, from s = "
+        f"{min(s_values):+.4f} to {max(s_values):+.4f} bohr, "
+        f"{'have' if n > 1 else 'has'} an imaginary generalized frequency above "
+        f"the {imag_threshold:g} cm^-1 threshold (the largest is {lowest:.1f} "
+        "cm^-1); each such mode has a zero-point energy of zero in V_a^G "
+        '(imaginary_modes "zero"), so kappa is not reliable; trace the path in '
+        "internal coordinates",
+        stacklevel=4,
     )
 
 
@@ -326,18 +395,29 @@ class _SCTMass:
             self._dt = scipy.interpolate.CubicSpline(t_s, t_bar).derivative()
 
     @classmethod
-    def from_path(cls, path: ReactionPath, usable: list[int]) -> _SCTMass:
+    def from_path(
+        cls,
+        path: ReactionPath,
+        usable: list[int],
+        imag_threshold: float = DEFAULT_IMAG_THRESHOLD,
+    ) -> _SCTMass:
+        """The mass at the points of ``usable`` that have curvature.
+
+        A mode with a frequency below ``-imag_threshold`` gets no term in the
+        curvature and in t̄.
+        """
         if path.curvature is None:
             raise ValueError(
                 "path: SCT needs the reaction-path curvature, which this path "
                 "does not have; use a path traced by pyvtst for this reaction"
             )
         points = [i for i in usable if path.curvature[i] is not None]
-        return cls(
-            np.array(path.s[points]),
-            [np.asarray(path.frequencies[i]) for i in points],
-            [np.asarray(path.curvature[i]) for i in points],
-        )
+        frequencies = [np.asarray(path.frequencies[i]) for i in points]
+        curvature = [
+            np.where(freqs < -imag_threshold, 0.0, np.asarray(path.curvature[i]))
+            for i, freqs in zip(points, frequencies, strict=True)
+        ]
+        return cls(np.array(path.s[points]), frequencies, curvature)
 
     def __call__(self, s: FloatArray) -> FloatArray:
         a = np.maximum(self._a(s), 0.0)

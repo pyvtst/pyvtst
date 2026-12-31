@@ -13,7 +13,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -40,6 +40,12 @@ from pyvtst.core.stationary import (
 from pyvtst.core.units import BOLTZMANN_AU, CM1_TO_HARTREE, HARTREE_TO_KCAL_PER_MOL
 
 FloatArray = npt.NDArray[np.float64]
+
+ImaginaryModes = Literal["zero", "exclude"]
+
+IMAGINARY_MODES: tuple[ImaginaryModes, ...] = ("zero", "exclude")
+"""The rules of ZCT and SCT for a mode with an imaginary frequency beyond the
+threshold; see :func:`tunneling_points`."""
 
 UNIMOLECULAR_UNITS = "s^-1"
 BIMOLECULAR_UNITS = "cm^3 molecule^-1 s^-1"
@@ -364,6 +370,60 @@ def usable_points(
             stacklevel=stacklevel + 1,
         )
     return usable
+
+
+def check_imaginary_modes(rule: str) -> None:
+    """Raise ``ValueError`` unless ``rule`` is one of :data:`IMAGINARY_MODES`."""
+    if rule not in IMAGINARY_MODES:
+        raise ValueError(f"imaginary_modes: expected 'zero' or 'exclude', got {rule!r}")
+
+
+def tunneling_points(
+    path: ReactionPath,
+    imag_threshold: float = DEFAULT_IMAG_THRESHOLD,
+    rule: ImaginaryModes | str = "zero",
+    *,
+    warn: tuple[str, str] | None = None,
+    stacklevel: int = 2,
+) -> tuple[list[int], list[float]]:
+    """The path points that ZCT and SCT use, and the zero-point energy of each.
+
+    The rule decides what happens at a point with a generalized frequency
+    below ``-imag_threshold`` cm⁻¹:
+
+    - ``"zero"``: the point stays, and each such mode has a zero-point energy
+      of zero. The points are all those with generalized frequencies.
+    - ``"exclude"``: the point is left out. The points are those of
+      :func:`usable_points`.
+
+    All other modes count with the magnitude of their frequency, as in
+    :func:`point_zpe`.
+
+    Args:
+        path: The minimum-energy path.
+        imag_threshold: Imaginary-frequency threshold in cm⁻¹.
+        rule: ``"zero"`` or ``"exclude"``.
+        warn: As in :func:`usable_points`; used only by ``"exclude"``.
+        stacklevel: Passed to :func:`warnings.warn`, counted from the caller.
+
+    Returns:
+        The indices of the points and their zero-point energies in hartree.
+
+    Raises:
+        ValueError: Unknown ``rule``.
+    """
+    check_imaginary_modes(rule)
+    if rule == "exclude":
+        points = usable_points(
+            path, imag_threshold, warn=warn, stacklevel=stacklevel + 1
+        )
+    else:
+        points = [i for i, f in enumerate(path.frequencies) if f is not None]
+    zpe = []
+    for i in points:
+        freqs = cast(FloatArray, path.frequencies[i])
+        zpe.append(point_zpe(freqs[freqs >= -imag_threshold]))
+    return points, zpe
 
 
 def point_zpe(frequencies: FloatArray) -> float:

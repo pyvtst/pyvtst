@@ -46,7 +46,14 @@ ENERGY_TOLERANCE: Final = 1e-6
 FREQUENCY_TOLERANCE: Final = 1.0
 """Largest difference of each sorted frequency, cm⁻¹, of two species that agree."""
 
-OPTIONS: Final = ("theory", "tunneling", "path", "high_level_points", "ispe_range")
+OPTIONS: Final = (
+    "theory",
+    "tunneling",
+    "path",
+    "high_level_points",
+    "ispe_range",
+    "imaginary_modes",
+)
 """The options of :meth:`MultiChannelReaction.rates` that a channel can replace."""
 
 
@@ -266,6 +273,7 @@ class MultiChannelReaction:
         high_level_points: int | Sequence[float] | None = None,
         ispe_range: float | None = None,
         overrides: Mapping[str, Mapping[str, Any]] | None = None,
+        imaginary_modes: str = "zero",
     ) -> MultiChannelResult:
         """Return the rate constants of every channel and their sum.
 
@@ -278,8 +286,12 @@ class MultiChannelReaction:
             ispe_range: With a high-level engine, the ISPE range of every
                 channel whose calculation needs a path.
             overrides: For each channel that needs other options, a mapping of
-                ``theory``, ``tunneling``, ``path``, ``high_level_points`` and
-                ``ispe_range`` that replace the shared values for that channel.
+                ``theory``, ``tunneling``, ``path``, ``high_level_points``,
+                ``ispe_range`` and ``imaginary_modes`` that replace the shared
+                values for that channel.
+            imaginary_modes: The rule for imaginary generalized modes of every
+                channel with ``"zct"`` or ``"sct"`` tunneling, as in
+                :meth:`Reaction.rates`.
 
         All options of all channels are checked before any optimizer or engine
         call. The channels then run in the order of :attr:`names`. Before the
@@ -291,13 +303,18 @@ class MultiChannelReaction:
             ValueError: No channels, an unknown channel or option in
                 ``overrides``, shared ``high_level_points`` or ``ispe_range``
                 without a high-level engine or without a channel that needs a
-                path, an invalid option of a channel (the message names the
-                channel), or optimized reactants that do not agree.
+                path, a shared ``imaginary_modes`` that is not the default
+                without a channel with ``"zct"`` or ``"sct"``, an invalid
+                option of a channel (the message names the channel), or
+                optimized reactants that do not agree.
         """
         if not self._channels:
             raise ValueError("the system has no channels; add one with add_channel")
         options = self._merge(
-            self._options(theory, tunneling, high_level_points, ispe_range), overrides
+            self._options(
+                theory, tunneling, high_level_points, ispe_range, imaginary_modes
+            ),
+            overrides,
         )
         for name, rxn in self._channels.items():
             try:
@@ -335,6 +352,7 @@ class MultiChannelReaction:
         tunneling: str | None,
         high_level_points: object,
         ispe_range: object,
+        imaginary_modes: str = "zero",
     ) -> dict[str, dict[str, Any]]:
         """The shared options of each channel, before the overrides."""
         shared = high_level_points is not None or ispe_range is not None
@@ -351,6 +369,7 @@ class MultiChannelReaction:
                 "path": None,
                 "high_level_points": high_level_points,
                 "ispe_range": ispe_range,
+                "imaginary_modes": imaginary_modes,
             }
             for name in self._channels
         }
@@ -380,6 +399,7 @@ class MultiChannelReaction:
         )
         merged: dict[str, dict[str, Any]] = {}
         any_path = False
+        any_tunneling = False
         for name in self._channels:
             given = dict(overrides.get(name, {}))
             opts = dict(options[name])
@@ -392,7 +412,16 @@ class MultiChannelReaction:
                 for key in ("high_level_points", "ispe_range"):
                     if key not in given:
                         opts[key] = None
+            if opts["tunneling"] in PATH_TUNNELING:
+                any_tunneling = True
+            elif "imaginary_modes" not in given:
+                opts["imaginary_modes"] = "zero"
             merged[name] = opts
+        if shared["imaginary_modes"] != "zero" and not any_tunneling:
+            raise ValueError(
+                'imaginary_modes: is used only with tunneling "zct" or "sct"; '
+                "no channel has it"
+            )
         if shared_hl and not any_path:
             raise ValueError(
                 "high_level_points and ispe_range: are used only with a "

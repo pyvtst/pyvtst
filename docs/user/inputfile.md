@@ -273,10 +273,12 @@ The path is computed when `[mep]` is present or a job needs one (CVT, ICVT,
 | `arrhenius` | string | `"none"` | Fit k(T) to `"arrhenius"` or `"modified"` ([Arrhenius fits](arrhenius.md)); needs 2 or 3 distinct temperatures |
 | `high_level_points` | integer or array of numbers | 3 | With `[high_level]` and a job that needs a path: HL points on each side of the TS, or s values in bohr (non-zero) |
 | `ispe_range` | number > 0 | from the LL barrier | With `[high_level]` and a job that needs a path: range L of the ISPE coordinate, in bohr |
+| `imaginary_modes` | string | `"zero"` | With `"zct"` or `"sct"`: `"zero"` or `"exclude"`, the rule for [imaginary modes on the path](imaginary-modes-on-the-path) |
 | `[rates.overrides.<name>]` | table | none | With `[channels]`: `theory`, `tunneling`, `high_level_points` and `ispe_range` for the channel `<name>` only |
 
 In a file with channels, the shared `high_level_points` and `ispe_range` apply
-only to the channels whose calculation needs a path:
+only to the channels whose calculation needs a path, and `imaginary_modes`
+only to the channels with `"zct"` or `"sct"`:
 
 ```toml
 [[rates]]

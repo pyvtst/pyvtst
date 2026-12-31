@@ -239,7 +239,9 @@ its own.
 
 $\mathrm{ZPE}^G(s) = \tfrac{1}{2}\sum_m h c\,\tilde\nu_m(s)$ over the real
 generalized frequencies. Imaginary ones of 50 cm⁻¹ or less count with their
-magnitude; larger ones are left out, with a warning that lists them.
+magnitude; larger ones are left out, with a warning that lists them. What the
+rate theories do at such a point is in [Usable points](cvt.md#2-usable-points)
+and [Imaginary modes on the path](imaginary-modes-on-the-path).
 
 The curvature components follow from the gradient and Hessian at each point
 (Page and McIver). With $F$ the mass-weighted Hessian and $v = g/|g|$ the

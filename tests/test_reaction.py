@@ -1,5 +1,6 @@
 import warnings
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -1675,3 +1676,72 @@ def test_path_end_warning_names_the_gap_from_the_levels():
     rxn = levels_reaction(h_levels=[(4, -294.0), (2, 588.0)])
     with pytest.warns(UserWarning, match=r"up to 0\.84 kcal/mol of this gap stays"):
         rxn.rates(300.0, tunneling="zct")
+
+
+# Imaginary generalized modes in ZCT and SCT
+
+
+@pytest.fixture(scope="module")
+def imaginary_path(lqa_path):
+    """The default path with a 200i cm⁻¹ mode at three points near s = -0.3."""
+    inside = np.flatnonzero(np.abs(lqa_path.s + 0.3) < 0.015)
+    assert inside.size == 3
+    frequencies = tuple(
+        np.array([-200.0, *f[1:]]) if i in inside else f
+        for i, f in enumerate(lqa_path.frequencies)
+    )
+    return replace(lqa_path, frequencies=frequencies), lqa_path.s[inside]
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize("tunneling", ["zct", "sct"])
+def test_default_rule_keeps_points_with_an_imaginary_mode(imaginary_path, tunneling):
+    path, s_inside = imaginary_path
+    result = mep_reaction(LEPSEngine()).rates(300.0, tunneling=tunneling, path=path)
+    assert result.path_tunneling is not None
+    assert np.all(np.isin(s_inside, result.path_tunneling.s))
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_rule_exclude_leaves_points_with_an_imaginary_mode_out(imaginary_path):
+    path, s_inside = imaginary_path
+    result = mep_reaction(LEPSEngine()).rates(
+        300.0, tunneling="zct", path=path, imaginary_modes="exclude"
+    )
+    assert result.path_tunneling is not None
+    assert not np.any(np.isin(s_inside, result.path_tunneling.s))
+    assert result.path_tunneling.s.size == path.s.size - 3
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_cvt_does_not_depend_on_the_rule(imaginary_path):
+    path, s_inside = imaginary_path
+    rxn = mep_reaction(LEPSEngine())
+    zero = rxn.rates([300.0, 1000.0], theory="cvt", tunneling="zct", path=path)
+    exclude = rxn.rates(
+        [300.0, 1000.0],
+        theory="cvt",
+        tunneling="zct",
+        path=path,
+        imaginary_modes="exclude",
+    )
+    assert zero.cvt is not None
+    assert exclude.cvt is not None
+    np.testing.assert_array_equal(zero.cvt.k, exclude.cvt.k)
+    np.testing.assert_array_equal(zero.cvt.s_star, exclude.cvt.s_star)
+    assert not np.any(np.isin(s_inside, zero.cvt.s))
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"tunneling": "zct", "imaginary_modes": "keep"}, "'zero' or 'exclude'"),
+        ({"tunneling": "wigner", "imaginary_modes": "exclude"}, '"zct" or "sct"'),
+        ({"theory": "cvt", "imaginary_modes": "exclude"}, '"zct" or "sct"'),
+    ],
+)
+def test_invalid_rule_makes_no_calls(rxn, engine, geometric_optimizer, kwargs, match):
+    with pytest.raises(ValueError, match=f"imaginary_modes.*{match}"):
+        rxn.rates(300.0, **kwargs)
+    assert sum(engine.calls.values()) == 0
+    assert not geometric_optimizer.calls

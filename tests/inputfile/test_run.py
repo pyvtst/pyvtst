@@ -267,6 +267,30 @@ def test_zmatrix_transition_state_gives_the_rates_of_its_coordinates(write, regi
 
 
 @pytest.fixture
+def seen_rules(monkeypatch):
+    """The ``imaginary_modes`` keyword of each call of ``Reaction.rates``."""
+    seen = []
+    rates = Reaction.rates
+
+    def spy(self, *args, **kwargs):
+        seen.append(kwargs.get("imaginary_modes"))
+        return rates(self, *args, **kwargs)
+
+    monkeypatch.setattr(Reaction, "rates", spy)
+    return seen
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_rule_for_imaginary_modes_reaches_the_calculation(write, registry, seen_rules):
+    jobs = (
+        '[[rates]]\nT = 300\ntunneling = "sct"\nimaginary_modes = "exclude"\n\n'
+        '[[rates]]\nT = 300\ntunneling = "sct"\n'
+    )
+    run(write(with_rates(jobs)), registry=registry)
+    assert seen_rules == ["exclude", None]
+
+
+@pytest.fixture
 def seen_jobs(monkeypatch):
     """The ``jobs`` value of each Reaction that a run builds."""
     seen = []
