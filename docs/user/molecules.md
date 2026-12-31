@@ -253,9 +253,15 @@ d2 = Molecule(["H", "H"], [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]], masses=[2.014, 2.
 
 ## Symmetry numbers and optical isomers
 
-`symmetry_number` is the rotational symmetry number σ: 2 for H₂ and linear
-H–H–H, 3 for NH₃, 12 for CH₄. It enters the rotational partition function.
-Set it on every reactant and on the transition state.
+`symmetry_number` is the rotational symmetry number σ: 2 for H₂, 3 for NH₃,
+12 for CH₄. It enters the rotational partition function. Set it on every
+reactant and on the transition state.
+
+One case needs care. In a symmetric exchange such as H + H₂ → H₂ + H, the
+twofold rotation of the linear H–H–H transition state exchanges the reactants
+and the products. It does not relate two paths from the same reactants. Set
+`symmetry_number=1` on this transition state: the rate constant then counts
+the attack on each end of H₂. With 2, the rate constant is for one end only.
 
 A symmetry number counts rotations only. It does not count the mirror image
 of a chiral species. Set `optical_isomers=2` on a chiral molecule, and leave

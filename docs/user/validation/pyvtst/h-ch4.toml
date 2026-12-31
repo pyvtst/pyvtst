@@ -1,0 +1,73 @@
+title = "H + CH4 -> H2 + CH3, HF/6-31G(d)"
+store = "h-ch4.h5"
+
+[engine]
+type = "pyscf"
+method = "HF"
+basis = "6-31G(d)"
+
+[reactants.r1]
+name = "CH4"
+symmetry_number = 12
+xyz = """
+C  0.00  0.00  0.00
+H  0.63  0.63  0.63
+H -0.63 -0.63  0.63
+H -0.63  0.63 -0.63
+H  0.63 -0.63 -0.63
+"""
+
+[reactants.r2]
+name = "H"
+mult = 2
+xyz = "H 0.0 0.0 0.0"
+
+[ts]
+name = "TS"
+mult = 2
+symmetry_number = 3
+xyz = """
+C  0.00  0.000000  0.00
+H  0.00  0.000000  1.40
+H  1.08  0.000000 -0.27
+H -0.54  0.935307 -0.27
+H -0.54 -0.935307 -0.27
+H  0.00  0.000000  2.30
+"""
+
+[products.p1]
+name = "CH3"
+mult = 2
+symmetry_number = 6
+xyz = """
+C  0.00  0.000000 0.0
+H  1.08  0.000000 0.0
+H -0.54  0.935307 0.0
+H -0.54 -0.935307 0.0
+"""
+
+[products.p2]
+name = "H2"
+symmetry_number = 2
+xyz = """
+H 0.00 0.0 0.0
+H 0.73 0.0 0.0
+"""
+
+[mep]
+s_min = -2.0
+s_max = 3.6
+
+[[rates]]
+T = [200, 250, 300, 400, 500, 700, 1000, 1500, 2000]
+theory = "cvt"
+tunneling = "zct"
+
+[[rates]]
+T = [200, 250, 300, 400, 500, 700, 1000, 1500, 2000]
+theory = "cvt"
+tunneling = "sct"
+
+[[rates]]
+T = [200, 250, 300, 400, 500, 700, 1000, 1500, 2000]
+theory = "muvt"

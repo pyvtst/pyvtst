@@ -34,7 +34,6 @@ xyz = "H 0.0 0.0 0.0"
 [ts]
 name = "H3"
 mult = 2
-symmetry_number = 2
 xyz = """
 H -0.85 0.0  0.0
 H  0.00 0.0  0.0

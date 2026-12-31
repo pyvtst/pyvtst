@@ -3,14 +3,17 @@
 Run by ``conf.py`` at the start of every build. Each figure is written as an
 HTML fragment holding a light and a dark plotly figure; ``_static/figures.js``
 draws the one matching the theme and redraws it when the theme changes. All
-data are computed here from simple models or from pyvtst itself.
+data are computed here from simple models or from pyvtst itself, except the
+validation results, which ``user/validation`` holds in JSON files.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -37,6 +40,8 @@ THEMES = {
         "muted": "#52514e",
         "axis": "#b5b4ae",
         "grid": "#e8e7e3",
+        "page": "#ffffff",
+        "hover": "#ffffff",
         "ramp": ["#cde2fb", "#86b6ef", "#3987e5", "#256abf", "#184f95", "#0d366b"],
     },
     "dark": {
@@ -45,6 +50,8 @@ THEMES = {
         "muted": "#c3c2b7",
         "axis": "#5c5b57",
         "grid": "#2a2e35",
+        "page": "#14181e",
+        "hover": "#1f242c",
         "ramp": ["#0d366b", "#184f95", "#256abf", "#3987e5", "#86b6ef", "#cde2fb"],
     },
 }
@@ -63,17 +70,25 @@ def _layout(mode: str, height: int = 380, **kwargs: object) -> dict[str, object]
         "showline": True,
         "ticks": "outside",
         "tickcolor": t["axis"],
+        "spikecolor": t["muted"],
+        "spikethickness": 1,
         "title": {"font": {"color": t["text"]}},
     }
     layout: dict[str, object] = {
         "height": height,
         "margin": {"l": 70, "r": 20, "t": 20, "b": 55},
         "paper_bgcolor": "rgba(0,0,0,0)",
-        "plot_bgcolor": "rgba(0,0,0,0)",
+        # Not transparent: plotly draws the edge of the hover line in this color.
+        "plot_bgcolor": t["page"],
         "font": {"family": FONT, "size": 13, "color": t["text"]},
         "showlegend": False,
         "hovermode": "x unified",
-        "hoverlabel": {"font": {"family": FONT}},
+        # Without these, plotly draws light text on a white box in dark mode.
+        "hoverlabel": {
+            "font": {"family": FONT, "color": t["text"]},
+            "bgcolor": t["hover"],
+            "bordercolor": t["axis"],
+        },
         "xaxis": dict(axis),
         "yaxis": dict(axis),
     }
@@ -832,6 +847,256 @@ def arrhenius(mode: str) -> go.Figure:
     return go.Figure([plain, tunnel], layout)
 
 
+# --- Validation pages ----------------------------------------------------------
+
+# Results of the validation runs, as in the tables of the pages.
+VALIDATION: dict[str, dict[str, Any]] = json.loads(
+    (Path(__file__).parent / "user" / "validation" / "figures.json").read_text(
+        encoding="utf-8"
+    )
+)
+LEGEND = {"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom"}
+MARKERS = ("circle", "diamond", "square")
+
+
+def rate_comparison(mode: str, reaction: str) -> go.Figure:
+    """Arrhenius plot of the rate constants of two programs."""
+    t = THEMES[mode]
+    data = VALIDATION[reaction]["rates"]
+    temp = np.array(data["T"])
+    styles = (
+        {"mode": "lines", "line": {"color": t["series"][0], "width": 2.5}},
+        {
+            "mode": "lines",
+            "line": {"color": t["series"][1], "width": 2.5, "dash": "dash"},
+        },
+        {
+            "mode": "markers",
+            "marker": {
+                "color": t["series"][1],
+                "size": 10,
+                "symbol": "circle-open",
+                "line": {"width": 2.5},
+            },
+        },
+    )
+    traces = [
+        go.Scatter(
+            x=1000 / temp,
+            y=np.log10(k),
+            name=name,
+            customdata=[[a, f"{b:.2e}"] for a, b in zip(temp, k, strict=True)],
+            hovertemplate="%{customdata[1]} at %{customdata[0]:.0f} K",
+            **style,
+        )
+        for (name, k), style in zip(data["series"].items(), styles, strict=True)
+    ]
+    layout = _layout(
+        mode,
+        showlegend=True,
+        legend=LEGEND,
+        xaxis={
+            "title": {"text": "1000 / T (K⁻¹)"},
+            "showgrid": False,
+            "unifiedhovertitle": {"text": "1000 / T = %{x:.2f} K⁻¹"},
+        },
+        yaxis={"title": {"text": "log<sub>10</sub> k (cm³ molecule⁻¹ s⁻¹)"}},
+        annotations=[
+            _label(x, 0.03, text, mode, muted=True, yref="paper", xanchor=anchor)
+            for x, text, anchor in ((0.45, "2000 K", "left"), (4.85, "200 K", "right"))
+        ],
+    )
+    return go.Figure(traces, layout)
+
+
+def bend_comparison(mode: str) -> go.Figure:
+    """Bending frequency along the path; imaginary values are negative."""
+    t = THEMES[mode]
+    data = VALIDATION["h_h2"]["bend"]
+
+    def text(values: list[float]) -> list[str]:
+        return [f"{abs(v):.0f}{'i' if v < 0 else ''} cm⁻¹" for v in values]
+
+    traces = [
+        go.Scatter(
+            x=data["s"],
+            y=v,
+            name=name,
+            mode="lines",
+            line={"color": t["series"][i], "width": 2.5, "dash": dash},
+            text=text(v),
+            hovertemplate="%{text}",
+        )
+        for i, ((name, v), dash) in enumerate(
+            zip(data["series"].items(), ("solid", "dash"), strict=True)
+        )
+    ]
+    traces.append(
+        go.Scatter(
+            x=data["direct_s"],
+            y=data["direct"],
+            name="Direct calculation",
+            mode="markers",
+            marker={
+                "color": t["text"],
+                "size": 10,
+                "symbol": "circle-open",
+                "line": {"width": 2.5},
+            },
+            text=text(data["direct"]),
+            hovertemplate="%{text}",
+        )
+    )
+    ticks = [-1000, -500, 0, 500, 1000]
+    layout = _layout(
+        mode,
+        showlegend=True,
+        legend=LEGEND,
+        xaxis={
+            "title": {"text": "Position on the path, s (bohr)"},
+            "showgrid": False,
+            "unifiedhovertitle": {"text": "s = %{x:.2f} bohr"},
+        },
+        yaxis={
+            "title": {"text": "Bending frequency (cm⁻¹)"},
+            "tickvals": ticks,
+            "ticktext": [f"{abs(v)}{'i' if v < 0 else ''}" for v in ticks],
+        },
+        shapes=[
+            {
+                "type": "line",
+                "x0": 0,
+                "x1": 1,
+                "xref": "paper",
+                "y0": 0,
+                "y1": 0,
+                "line": {"color": t["muted"], "width": 1},
+            }
+        ],
+        annotations=[
+            _label(-2.9, 750, "real", mode, muted=True, xanchor="left"),
+            _label(-2.9, -500, "imaginary", mode, muted=True, xanchor="left"),
+        ],
+    )
+    return go.Figure(traces, layout)
+
+
+def isotope_effect(mode: str) -> go.Figure:
+    """Kinetic isotope effect against temperature, with and without tunneling."""
+    t = THEMES[mode]
+    data = VALIDATION["d_h2"]["isotope_effect"]
+    traces = [
+        go.Scatter(
+            x=data["T"],
+            y=v,
+            name=name,
+            mode="lines+markers",
+            line={"color": color, "width": 2.5},
+            marker={"size": 8, "symbol": symbol},
+            hovertemplate="%{y:.2f}",
+        )
+        for (name, v), color, symbol in zip(
+            data["series"].items(), t["series"], MARKERS, strict=True
+        )
+    ]
+    ticks = [200, 300, 500, 1000, 2000]
+    layout = _layout(
+        mode,
+        showlegend=True,
+        legend=LEGEND,
+        xaxis={
+            "title": {"text": "Temperature (K)"},
+            "type": "log",
+            "tickvals": ticks,
+            "ticktext": [str(v) for v in ticks],
+            "showgrid": False,
+            "unifiedhovertitle": {"text": "%{x:.0f} K"},
+        },
+        yaxis={"title": {"text": "k(D + H₂) / k(H + H₂)"}, "range": [0, 3.1]},
+        shapes=[
+            {
+                "type": "line",
+                "x0": 0,
+                "x1": 1,
+                "xref": "paper",
+                "y0": 1,
+                "y1": 1,
+                "line": {"color": t["muted"], "width": 1, "dash": "dash"},
+            }
+        ],
+        annotations=[
+            _label(1, y, text, mode, muted=True, xref="paper", xanchor="right")
+            for y, text in ((1.25, "D + H₂ is faster"), (0.7, "H + H₂ is faster"))
+        ],
+    )
+    return go.Figure(traces, layout)
+
+
+def data_figure(mode: str, spec: dict[str, Any]) -> go.Figure:
+    """A line figure from a file in ``user/validation/figures``.
+
+    ``spec`` has ``x`` and ``y`` (axis titles), ``hover`` (title of the hover
+    box, with ``%{x}``) and ``series``. A series has ``name``, ``x``, ``y``,
+    ``color`` (0 to 2, or ``"text"``), ``style`` (``"line"``, ``"dash"`` or
+    ``"marker"``) and optionally ``text``, the value shown in the hover box.
+    Optional: ``xticks`` and ``yticks`` as [value, label] pairs, ``yrange``,
+    ``notes`` as [x, y, text, anchor] lists and ``hline``.
+    """
+    t = THEMES[mode]
+    traces = []
+    for item in spec["series"]:
+        color = t["text"] if item["color"] == "text" else t["series"][item["color"]]
+        style: dict[str, Any]
+        if item["style"] == "marker":
+            marker = {"color": color, "size": 10, "symbol": "circle-open"}
+            style = {"mode": "markers", "marker": {**marker, "line": {"width": 2.5}}}
+        else:
+            dash = "dash" if item["style"] == "dash" else "solid"
+            style = {
+                "mode": "lines",
+                "line": {"color": color, "width": 2.5, "dash": dash},
+            }
+        traces.append(
+            go.Scatter(
+                x=item["x"],
+                y=item["y"],
+                name=item["name"],
+                text=item.get("text"),
+                hovertemplate="%{text}" if "text" in item else "%{y:.4g}",
+                **style,
+            )
+        )
+    xaxis: dict[str, Any] = {
+        "title": {"text": spec["x"]},
+        "showgrid": False,
+        "unifiedhovertitle": {"text": spec["hover"]},
+    }
+    yaxis: dict[str, Any] = {"title": {"text": spec["y"]}}
+    for axis, key in ((xaxis, "xticks"), (yaxis, "yticks")):
+        if key in spec:
+            axis["tickvals"], axis["ticktext"] = zip(*spec[key], strict=True)
+    if "yrange" in spec:
+        yaxis["range"] = spec["yrange"]
+    shapes = []
+    if "hline" in spec:
+        line = {"color": t["muted"], "width": 1}
+        ends = {"x0": 0, "x1": 1, "y0": spec["hline"], "y1": spec["hline"]}
+        shapes.append({"type": "line", "xref": "paper", **ends, "line": line})
+    layout = _layout(
+        mode,
+        showlegend=True,
+        legend=LEGEND,
+        xaxis=xaxis,
+        yaxis=yaxis,
+        shapes=shapes,
+        annotations=[
+            _label(x, y, text, mode, muted=True, xanchor=anchor)
+            for x, y, text, anchor in spec.get("notes", [])
+        ],
+    )
+    return go.Figure(traces, layout)
+
+
 FIGURES: dict[str, Callable[[str], go.Figure]] = {
     "profile": profile,
     "path_energies": path_energies,
@@ -840,7 +1105,16 @@ FIGURES: dict[str, Callable[[str], go.Figure]] = {
     "free_energy": free_energy,
     "threshold": threshold,
     "arrhenius": arrhenius,
+    "h_h2_rates": partial(rate_comparison, reaction="h_h2"),
+    "h_h2_bend": bend_comparison,
+    "d_h2_rates": partial(rate_comparison, reaction="d_h2"),
+    "d_h2_isotope": isotope_effect,
 }
+# One file for each other figure of the validation pages.
+for _file in sorted((Path(__file__).parent / "user/validation/figures").glob("*.json")):
+    FIGURES[_file.stem] = partial(
+        data_figure, spec=json.loads(_file.read_text(encoding="utf-8"))
+    )
 
 
 def fragment(name: str) -> str:

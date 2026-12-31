@@ -24,7 +24,6 @@ h3_guess = Molecule(
     ["H", "H", "H"],
     [[-0.85, 0.0, 0.0], [0.0, 0.0, 0.0], [1.01, 0.04, 0.0]],  # ångström
     mult=2,
-    symmetry_number=2,
 )
 ```
 

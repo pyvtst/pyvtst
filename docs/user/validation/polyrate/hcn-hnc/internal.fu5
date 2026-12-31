@@ -1,0 +1,102 @@
+*general
+title
+ hcn redundant
+end
+atoms
+ 1 H 1.00782500
+ 2 C 12.00000000
+ 3 N 14.00307000
+end
+inpunit au
+outunit au
+*energetics
+ potential unit40
+*second
+*react1
+geom
+ 1 0.00000000000000 0.00000000000000 0.00000000000000
+ 2 2.00047505944833 -0.00000000000000 -0.00000000000000
+ 3 4.14062985000203 0.00000000000000 -0.00000000000000
+end
+species linrp
+linaxis x-axis
+elec
+ 1 0.000000000000
+end
+*prod1
+geom
+ 1 0.00000000000000 0.00000000000000 0.00000000000000
+ 2 4.04170741365513 -0.00000000000000 0.00000000000000
+ 3 1.86047218232553 -0.00000000000000 -0.00000000000000
+end
+species linrp
+linaxis x-axis
+elec
+ 1 0.000000000000
+end
+*start
+geom
+ 1 2.18422076181166 -0.00000000001423 0.80217918155935
+ 2 0.14191519198599 0.00000000002350 0.03242516885412
+ 3 -0.16888243263411 -0.00000000000516 2.21951911753511
+end
+species nonlints
+demin 2.0
+elec
+ 1 0.000000000000
+end
+*path
+ scalemass 1.0
+ sstep 0.010000
+ inh 1
+ curv dgrad
+ coord curv3
+srange
+ slm -2.000000
+ slp 3.800000
+end
+intdef
+ 1-2 2-3 1-2-3
+end
+ prsavemode 100
+prpath
+ interval 1
+ freq 1 2
+end
+*tunnel
+ zct
+ sct
+*rate
+ sigmaf 1.00000000
+ sigmar 1.00000000
+ tst
+ cvt
+ muvt
+muvtopt
+ egrid 1.0
+ slower -1.000000
+ supper 1.000000
+end
+ prpart rpt
+temp
+ 200.0
+ 250.0
+ 300.0
+ 400.0
+ 500.0
+ 700.0
+ 1000.0
+ 1500.0
+ 2000.0
+end
+analysis
+ 200.0
+ 250.0
+ 300.0
+ 400.0
+ 500.0
+ 700.0
+ 1000.0
+ 1500.0
+ 2000.0
+end
